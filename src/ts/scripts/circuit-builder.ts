@@ -171,6 +171,7 @@ const LIB_CIRCUITS = [
   "src/noir/lib/exclusion-check/sanctions",
   "src/noir/lib/facematch",
   "src/noir/lib/aadhaar",
+  "src/noir/lib/proof-of-address",
 ]
 
 const WORKSPACE_NARGO_TEMPLATE = (dependencies: string[]) => `[workspace]
