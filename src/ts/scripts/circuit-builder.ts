@@ -493,8 +493,13 @@ const FACEMATCH_ANDROID_TEMPLATE = (
   evm: boolean = false,
   unconstrained: boolean = false,
   attested: boolean = false,
+  // An address attestation instead of a face match: the disclosure circuit for an address the
+  // device read from a document or the user declared
+  address: boolean = false,
 ) => `// This is an auto-generated file, to change the code please edit: src/ts/scripts/circuit-builder.ts
-${attested ? `// Attested ID (Android): the base proof of a Tier 2 verification on Android. In place of the
+${address ? `// An address attested on Android through key attestation and Play Integrity: read from a
+// document (tier 2) or declared by the user (tier 3), tied to the ID that comm_in commits to
+` : ""}${attested ? `// Attested ID (Android): the base proof of a Tier 2 verification on Android. In place of the
 // three chip base proofs, it verifies that a genuine device running the unmodified app attested,
 // through Android key attestation, the DG1 it read together with the portrait it matched against
 // a live face in strict mode. It outputs the same commitment as the integrity check circuit.
@@ -503,13 +508,13 @@ use data_check_expiry::check_expiry_from_date;`}
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
 use facematch::{
     android::{get_app_id_from_credential_tbs, constants::INTEGRITY_TOKEN_MAX_LENGTH, token::{is_integrity_token_fresh, verify_integrity_token, verify_nonce, verify_integrity_token_signature, parse_integrity_token}, get_tbs_serial_number, revocation::{assert_serial_not_revoked, RevocationProof}}, calculate_attestation_registry_leaf,
-    get_client_data_hash, prepare_client_data_hash_for_signature, get_facematch_mode_from_client_data, get_tbs_hash_sha256,
-    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : "verify_dg2_hash_in_client_data"}
+    get_client_data_hash, prepare_client_data_hash_for_signature, ${address ? "" : "get_facematch_mode_from_client_data, "}get_tbs_hash_sha256,
+    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : address ? "address::{check_address_attestation, PLATFORM_ANDROID}" : "verify_dg2_hash_in_client_data"}
 };
 use facematch::constants::{
-    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, CLIENT_DATA_MAX_LEN, CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
+    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "ADDRESS_CLIENT_DATA_MAX_LEN" : "CLIENT_DATA_MAX_LEN"}, CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
 };
-use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};
+${address ? `use proof_of_address::{AddressCore, AddressRequest, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};
@@ -565,7 +570,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     credential_tbs: [u8; CREDENTIAL_TBS_MAX_LEN],
     // ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm} signature from the third intermediate certificate over the credential certificate TBS
     credential_sig: [u8; ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm === "rsa" ? Math.ceil(intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].bit_size / 8) : Math.ceil(intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].bit_size / 4)}],
-    client_data: [u8; CLIENT_DATA_MAX_LEN],
+    client_data: [u8; ${address ? "ADDRESS_CLIENT_DATA_MAX_LEN" : "CLIENT_DATA_MAX_LEN"}],
     // P-256 signature from the credential (i.e. leaf) certificate over the client data TBS
     client_data_sig: [u8; 64],
     // @committed
@@ -574,7 +579,17 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // @committed
     // Hash of app_id is committed to (via parameter commitment) and can be verified outside the circuit
     app_id: [u8; APP_ID_MAX_LEN],
-    ${attested ? "" : `// @committed
+    ${attested ? "" : address ? `// @committed
+    // The canonical address: its version byte, then UTF-8 text, zero-padded
+    address: [u8; 256],
+    address_len: u32,
+    // Zeros unless the address is self-declared
+    country: [u8; 3],
+    // @committed
+    // All zeros when no reading was taken
+    location: [u8; 21],
+    // @committed
+    request: AddressRequest,` : `// @committed
     // facematch_mode is commitment to (via parameter commitment) and can be verified outside the circuit
     facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)`}
     // The bytes of the JSON integrity token from Play Integrity API
@@ -689,7 +704,17 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     let expected_digest = calculate_attested_digest(salted_dg1.value, portrait_hash);
     for i in 0..32 {
         assert(attested_digest[i] == expected_digest[i], "Attested digest does not match DG1 and portrait");
-    }` : `// Verify the facematch mode in client_data matches the expected facematch mode
+    }` : address ? `let (verification_method, holder_link) = check_address_attestation(
+        client_data,
+        PLATFORM_ANDROID,
+        salted_dg1.value,
+        salted_dg2_hash.value,
+        address,
+        address_len,
+        country,
+        location,
+        request,
+    );` : `// Verify the facematch mode in client_data matches the expected facematch mode
     assert(
         get_facematch_mode_from_client_data(client_data) == facematch_mode,
         "Failed to verify facematch_mode in client_data",
@@ -760,8 +785,14 @@ ${unconstrained ? "unconstrained " : ""}fn main(
 
     let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     let play_integrity_public_key_hash = poseidon2_hash_packed(play_integrity_public_key, play_integrity_public_key.len());
+    ${address ? `let core = AddressCore {
+        verification_method,
+        holder_link,
+        anchors: attested_anchors(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, revocation_root),
+    };
     let param_commitment =
-        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);
+        ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(committed_inputs(core, request, address, location));` : `let param_commitment =
+        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);`}
 
     ${attested ? "(comm_out, param_commitment, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID)" : "(param_commitment, nullifier_type, nullifier, oprf_pk_hash)"}
 }
@@ -1519,6 +1550,41 @@ function generateAttestedIdAndroidCircuit(
   generatedCircuits.push({ name, path: folderPath })
 }
 
+function generateAddressAttestedAndroidCircuit(
+  root_signature_algorithm: "rsa" | "ecdsa",
+  intermediate_signature_algorithms: {
+    signature_algorithm: "rsa" | "ecdsa"
+    bit_size: number
+    hash_algorithm: "sha1" | "sha224" | "sha256" | "sha384" | "sha512"
+  }[],
+  evm: boolean = false,
+  unconstrained: boolean = false,
+) {
+  const noirFile = FACEMATCH_ANDROID_TEMPLATE(root_signature_algorithm, intermediate_signature_algorithms, evm, unconstrained, false, true)
+  const intermediate_certificates_count = intermediate_signature_algorithms.length
+  const intermediate_certificates = intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }) => `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`)
+  const name = `address_attested_android_rk_${root_signature_algorithm}_ik_count_${intermediate_certificates_count}_${intermediate_certificates.join("_")}${evm ? "_evm" : ""}`
+  const relativePath = `../../../../../../../${"../".repeat(intermediate_certificates_count)}`
+  const nargoFile = NARGO_TEMPLATE(name, [
+    { name: "facematch", path: `${relativePath}lib/facematch` },
+    { name: "proof_of_address", path: `${relativePath}lib/proof-of-address` },
+    { name: "sig_check_rsa", path: `${relativePath}lib/sig-check/rsa` },
+    { name: "sig_check_ecdsa", path: `${relativePath}lib/sig-check/ecdsa` },
+    { name: "data_check_tbs_pubkey", path: `${relativePath}lib/data-check/tbs-pubkey` },
+    { name: "data_check_expiry", path: `${relativePath}lib/data-check/expiry` },
+    { name: "commitment", path: `${relativePath}lib/commitment/scoped-nullifier` },
+    { name: "utils", path: `${relativePath}lib/utils` },
+  ])
+  const folderPath = `./src/noir/bin/address/attested/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates.join("/")}/${evm ? "evm" : "standard"}`
+  const noirFilePath = `${folderPath}/src/main.nr`
+  const nargoFilePath = `${folderPath}/Nargo.toml`
+  ensureDirectoryExistence(noirFilePath)
+  fs.writeFileSync(noirFilePath, noirFile)
+  ensureDirectoryExistence(nargoFilePath)
+  fs.writeFileSync(nargoFilePath, nargoFile)
+  generatedCircuits.push({ name, path: folderPath })
+}
+
 function generateOuterCircuit(disclosure_proofs_count: number, unconstrained: boolean = false) {
   const noirFile = OUTER_CIRCUIT_TEMPLATE(disclosure_proofs_count, unconstrained)
   const name = `outer_count_${disclosure_proofs_count + 3}`
@@ -1729,6 +1795,18 @@ const generateFaceMatchAndroidCircuits = ({ unconstrained = false }: { unconstra
           generateAttestedIdAndroidCircuit(root_signature_algorithm, [a, b], evm, unconstrained)
           intermediate_signature_algorithms.forEach((c) => {
             generateAttestedIdAndroidCircuit(root_signature_algorithm, [a, b, c], evm, unconstrained)
+          })
+        })
+      })
+    })
+    // Attested addresses, the EVM ones committing their parameters with SHA-256
+    ;[false, true].forEach((evm) => {
+      intermediate_signature_algorithms.forEach((a) => {
+        generateAddressAttestedAndroidCircuit(root_signature_algorithm, [a], evm, unconstrained)
+        intermediate_signature_algorithms.forEach((b) => {
+          generateAddressAttestedAndroidCircuit(root_signature_algorithm, [a, b], evm, unconstrained)
+          intermediate_signature_algorithms.forEach((c) => {
+            generateAddressAttestedAndroidCircuit(root_signature_algorithm, [a, b, c], evm, unconstrained)
           })
         })
       })
