@@ -131,6 +131,14 @@ const STATIC_CIRCUITS = [
     path: "./src/noir/bin/attested_id/ios/evm",
   },
   {
+    name: "address_attested_ios",
+    path: "./src/noir/bin/address/attested/ios/standard",
+  },
+  {
+    name: "address_attested_ios_evm",
+    path: "./src/noir/bin/address/attested/ios/evm",
+  },
+  {
     name: "aadhaar_id",
     path: "./src/noir/bin/aadhaar/standard",
   },

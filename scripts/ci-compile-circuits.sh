@@ -82,6 +82,8 @@ FACEMATCH=(
     "aadhaar_id"
     "attested_id_ios"
     "attested_id_ios_evm"
+    "address_attested_ios"
+    "address_attested_ios_evm"
     "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
     "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256_evm"
     "outer_attested_id_count_2"
