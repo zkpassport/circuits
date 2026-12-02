@@ -1,7 +1,7 @@
 use commitment::nullify;
 use data_check_expiry::check_expiry_from_date;
 use facematch::{
-    address::parse_address_client_data,
+    address::{check_address_attestation, PLATFORM_IOS},
     calculate_attestation_registry_leaf,
     ios::{get_app_id_from_credential_tbs, verify_auth_data_and_client_data, verify_environment},
     verify_credential_certificate,
@@ -12,9 +12,7 @@ use facematch::constants::{
     CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
-    address_statement_digest, AddressCore, AddressRequest, attested_anchors,
-    calculate_param_commitment, check_address_country, check_canonical_address, committed_inputs,
-    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT,
+    AddressCore, AddressRequest, attested_anchors, calculate_param_commitment, committed_inputs,
 };
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
@@ -95,35 +93,17 @@ fn main(
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
 
-    let attestation = parse_address_client_data(client_data);
-    assert((attestation.tier == 2) | (attestation.tier == 3), "Not an attested address tier");
-    let verification_method = (attestation.tier as u16) * 100;
-
-    // The attestation names the portrait of the ID that proves identity, so it cannot be moved
-    // to another ID
-    assert(
-        poseidon2_hash_packed(
-            attestation.identity_dg2_hash,
-            attestation.identity_dg2_hash_len,
-        )
-            == salted_dg2_hash.value,
-        "The address attestation is for another ID",
+    let (verification_method, holder_link) = check_address_attestation(
+        client_data,
+        PLATFORM_IOS,
+        salted_dg1.value,
+        salted_dg2_hash.value,
+        address,
+        address_len,
+        country,
+        location,
+        request,
     );
-
-    check_canonical_address(address, address_len);
-    if attestation.tier == 2 {
-        assert(country == [0, 0, 0], "Only a self-declared address carries a country");
-    }
-    if request.location {
-        assert(location[0] == 1, "The request asks for a location reading the device did not take");
-    }
-    let statement_digest =
-        address_statement_digest(address, address_len, country, salted_dg1.value, location);
-    assert(
-        statement_digest == attestation.statement_digest,
-        "The address does not match its attestation",
-    );
-    check_address_country(verification_method, request, country);
 
     // Facematch-style disclosure circuits use no OPRF proof: a zero proof skips its verification
     let zero_oprf_proof = commitment::OPRFProof {
@@ -149,11 +129,7 @@ fn main(
 
     let core = AddressCore {
         verification_method,
-        holder_link: if attestation.has_second_document {
-            HOLDER_LINK_FACE_MATCH
-        } else {
-            HOLDER_LINK_SAME_DOCUMENT
-        },
+        holder_link,
         // iOS has no integrity key and no revocation tree, as for a face match
         anchors: attested_anchors(
             root_key_leaf,
