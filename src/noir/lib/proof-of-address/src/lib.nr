@@ -46,7 +46,6 @@ pub struct AddressRequest {
     pub country_inclusion: [u8; COUNTRY_LIST_LEN * 3],
     pub exclude_countries: bool,
     pub country_exclusion: [u8; COUNTRY_LIST_LEN * 3],
-    pub location: bool,
 }
 
 /// The anchors of a device-attested address, as a face match commits them
@@ -80,6 +79,12 @@ pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
         anchors[i] = root[i];
     }
     anchors
+}
+
+/// Whether a verification method is a self-declared address (300-399). Only such an address
+/// carries a country, and it always carries one location reading.
+pub fn is_self_declared(verification_method: u16) -> bool {
+    (verification_method >= 300) & (verification_method < 400)
 }
 
 /// Checks a canonical address: its version byte, a length of 2 to 256, zeros after it
@@ -133,7 +138,7 @@ pub fn address_statement_digest(
 pub fn check_address_country(verification_method: u16, request: AddressRequest, country: [u8; 3]) {
     if request.include_countries | request.exclude_countries {
         assert(
-            (verification_method >= 300) & (verification_method < 400),
+            is_self_declared(verification_method),
             "Address country lists need a self-declared address",
         );
         assert(country != [0, 0, 0], "Address country is empty");
@@ -175,7 +180,8 @@ pub fn check_address_country(verification_method: u16, request: AddressRequest, 
     }
 }
 
-/// The committed inputs: the core, then each requested sub-record in tag order, then zeros. The
+/// The committed inputs: the core, then each requested sub-record and, for a self-declared address,
+/// its location reading, in tag order, then zeros. The
 /// same bytes as the utils package's formatAddressCommittedInputs. Built unconstrained, then
 /// checked by reading, which costs far fewer gates than writing at request-dependent offsets.
 pub fn committed_inputs(
@@ -225,7 +231,7 @@ pub unconstrained fn unsafe_format_committed_inputs(
             request.country_exclusion,
         );
     }
-    if request.location {
+    if is_self_declared(core.verification_method) {
         let _ = write_record(&mut out, offset, ADDRESS_LOCATION, location);
     }
     out
@@ -266,7 +272,7 @@ fn check_committed_inputs(
             request.country_exclusion,
         );
     }
-    if request.location {
+    if is_self_declared(core.verification_method) {
         offset = check_record(inputs, offset, ADDRESS_LOCATION, location);
     }
     for i in 0..ADDRESS_COMMITTED_INPUTS_LEN {

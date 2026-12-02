@@ -54,7 +54,6 @@ mod tests {
             country_inclusion: [0; COUNTRY_LIST_LEN * 3],
             exclude_countries: false,
             country_exclusion: [0; COUNTRY_LIST_LEN * 3],
-            location: false,
         }
     }
 
@@ -65,7 +64,6 @@ mod tests {
             country_inclusion: country_list(["FRA", "DEU"]),
             exclude_countries: true,
             country_exclusion: country_list(["CUB", "IRN", "PRK"]),
-            location: true,
         }
     }
 
