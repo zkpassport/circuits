@@ -50,7 +50,7 @@ fn main(
     // Zeros unless the address is self-declared
     country: [u8; 3],
     // @committed
-    // All zeros when no reading was taken
+    // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
     request: AddressRequest,
@@ -111,11 +111,13 @@ fn main(
     );
 
     check_canonical_address(address, address_len);
+    // A self-declared address carries a country and one location reading; a document address
+    // carries neither
     if attestation.tier == 2 {
         assert(country == [0, 0, 0], "Only a self-declared address carries a country");
-    }
-    if request.location {
-        assert(location[0] == 1, "The request asks for a location reading the device did not take");
+        assert(location == [0; 21], "Only a self-declared address carries a location reading");
+    } else {
+        assert(location[0] == 1, "A self-declared address needs a location reading");
     }
     let statement_digest =
         address_statement_digest(address, address_len, country, salted_dg1.value, location);
