@@ -57,6 +57,7 @@ jobs:
           nargo test --package exclusion_check_sanctions_lib
           nargo test --package facematch_lib
           nargo test --package attested_to_disclosure_commitment
+          nargo test --package proof_of_address_lib
 
       - name: Calculate cache key for compiled circuits
         id: circuits-cache-key
