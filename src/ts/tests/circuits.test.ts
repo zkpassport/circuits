@@ -1408,7 +1408,6 @@ describe("subcircuits - RSA PKCS", () => {
           disclose: true,
           countryInclusion: ["FRA", "DEU"],
           countryExclusion: ["PRK", "IRN", "CUB"],
-          location: LOCATION,
         }
         const { anchors, inputs } = await addressInputs(platform, {
           tier: 3,
@@ -1429,6 +1428,7 @@ describe("subcircuits - RSA PKCS", () => {
             anchors,
             address: ADDRESS,
             request,
+            location: LOCATION,
           }),
         )
         expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -1485,9 +1485,14 @@ describe("subcircuits - RSA PKCS", () => {
           "Address country lists need a self-declared address",
         ],
         [
-          "a requested reading the device did not take",
-          { tier: 3, request: { disclose: true, location: LOCATION }, country: "DEU" },
-          "The request asks for a location reading the device did not take",
+          "a self-declared address without a reading",
+          { tier: 3, request: { disclose: true }, country: "DEU" },
+          "A self-declared address needs a location reading",
+        ],
+        [
+          "a reading on a document address",
+          { tier: 2, request: { disclose: true }, location: LOCATION },
+          "Only a self-declared address carries a location reading",
         ],
         [
           "an attested-ID tier",

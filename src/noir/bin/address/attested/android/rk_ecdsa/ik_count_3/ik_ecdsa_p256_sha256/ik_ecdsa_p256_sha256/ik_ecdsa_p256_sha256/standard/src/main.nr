@@ -97,7 +97,7 @@ fn main(
     // Zeros unless the address is self-declared
     country: [u8; 3],
     // @committed
-    // All zeros when no reading was taken
+    // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
     request: AddressRequest,

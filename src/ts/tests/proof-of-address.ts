@@ -52,7 +52,6 @@ export type AddressRequest = {
   disclose: boolean
   countryInclusion?: string[]
   countryExclusion?: string[]
-  location?: Uint8Array
 }
 
 /** The request as the circuit takes it: flags and zero-padded 600-byte lists */
@@ -67,11 +66,13 @@ export function addressRequestInput(request: AddressRequest) {
     country_exclusion: list(
       request.countryExclusion ? [...request.countryExclusion].sort() : undefined,
     ),
-    location: request.location !== undefined,
   }
 }
 
-/** The committed inputs: the core, then each requested sub-record in tag order, then zeros */
+/**
+ * The committed inputs: the core, then each requested sub-record and, for a self-declared address
+ * (methods 300-399), its location reading, in tag order, then zeros
+ */
 export function addressCommittedInputs(opts: {
   verificationMethod: number
   holderLink: number
@@ -84,6 +85,7 @@ export function addressCommittedInputs(opts: {
   }
   address: Uint8Array
   request: AddressRequest
+  location?: Uint8Array
 }): Uint8Array {
   const record = (tag: number, value: Uint8Array) =>
     new Uint8Array([tag, value.length >> 8, value.length & 0xff, ...value])
@@ -108,7 +110,9 @@ export function addressCommittedInputs(opts: {
     ...(input.exclude_countries
       ? [record(ADDRESS_COUNTRY_EXCLUSION, Uint8Array.from(input.country_exclusion))]
       : []),
-    ...(request.location ? [record(ADDRESS_LOCATION, request.location)] : []),
+    ...(opts.verificationMethod >= 300 && opts.verificationMethod < 400
+      ? [record(ADDRESS_LOCATION, pad(opts.location ?? [], 21))]
+      : []),
   ]
   const out = new Uint8Array(COMMITTED_INPUTS_LENGTH)
   let offset = 0

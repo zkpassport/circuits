@@ -30,7 +30,7 @@ pub struct AddressAttestation {
 ///
 /// The attestation must name that ID's portrait (its normalized DG2 hash, as `comm_in` opens it),
 /// and its statement digest must cover this address, its country, that ID's DG1 and the location
-/// reading. A country appears only on a self-declared address, and a requested reading must exist.
+/// reading. A self-declared address carries a country and one reading; a document address neither.
 pub fn check_address_attestation<let N: u32>(
     client_data: [u8; N],
     platform: u16,
@@ -56,11 +56,13 @@ pub fn check_address_attestation<let N: u32>(
     );
 
     check_canonical_address(address, address_len);
+    // A self-declared address carries a country and one location reading; a document address
+    // carries neither
     if attestation.tier == 2 {
         assert(country == [0, 0, 0], "Only a self-declared address carries a country");
-    }
-    if request.location {
-        assert(location[0] == 1, "The request asks for a location reading the device did not take");
+        assert(location == [0; 21], "Only a self-declared address carries a location reading");
+    } else {
+        assert(location[0] == 1, "A self-declared address needs a location reading");
     }
     assert(
         address_statement_digest(address, address_len, country, identity_dg1, location)
