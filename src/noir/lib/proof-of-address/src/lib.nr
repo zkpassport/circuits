@@ -13,6 +13,7 @@ pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 2048;
 /// A canonical address: its version byte, then UTF-8 text
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
+global LINE_FEED: u8 = 0x0a;
 /// What the device attests: address length, padded address, country, padded DG1, location
 pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + 3 + DG1_LEN + LOCATION_LEN;
 pub global DG1_LEN: u32 = 95;
@@ -100,6 +101,49 @@ pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address
             assert(address[i] == 0, "Address is not zero-padded");
         }
     }
+}
+
+/// The canonical address held in `len` bytes from `start`: the lines between separators, empty
+/// lines dropped, joined with "\n" and kept as signed. Reads at most `READ` bytes.
+pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
+    bytes: [u8; N],
+    start: u32,
+    len: u32,
+    separator: u8,
+) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
+    assert(len <= READ, "Address is too long");
+    // Writes always happen, to the slot past the address when a byte is dropped: a write inside a
+    // branch would merge the whole array at every step
+    let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
+    buffer[0] = CANONICAL_ADDRESS_VERSION;
+    let mut address_len = 1;
+    let mut separated = false;
+    for i in 0..READ {
+        let in_address = i < len;
+        let byte = bytes[if in_address { start + i } else { 0 }];
+        let is_separator = byte == separator;
+        let kept = in_address & !is_separator;
+        let fed = kept & separated & (address_len > 1);
+        buffer[if fed & (address_len < CANONICAL_ADDRESS_MAX_LEN) {
+            address_len
+        } else {
+            CANONICAL_ADDRESS_MAX_LEN
+        }] = LINE_FEED;
+        address_len += fed as u32;
+        buffer[if kept & (address_len < CANONICAL_ADDRESS_MAX_LEN) {
+            address_len
+        } else {
+            CANONICAL_ADDRESS_MAX_LEN
+        }] = byte;
+        address_len += kept as u32;
+        separated = if in_address { is_separator } else { separated };
+    }
+    assert(address_len <= CANONICAL_ADDRESS_MAX_LEN, "Address is too long");
+    let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
+    for i in 0..CANONICAL_ADDRESS_MAX_LEN {
+        address[i] = buffer[i];
+    }
+    (address, address_len)
 }
 
 /// SHA-256 over the address statement, the digest the device attests

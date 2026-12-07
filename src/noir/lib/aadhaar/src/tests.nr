@@ -1,6 +1,7 @@
 use crate::{
-    AADHAAR_DELIMITER_COUNT, AADHAAR_MAX_DATA_LENGTH, calculate_aadhaar_private_nullifier,
-    commit_to_disclosure_aadhaar, mrz_check_digit, parse_aadhaar_data,
+    AADHAAR_DELIMITER_COUNT, AADHAAR_MAX_DATA_LENGTH, address_bounds,
+    calculate_aadhaar_private_nullifier, commit_to_disclosure_aadhaar, mrz_check_digit,
+    parse_aadhaar_data,
 };
 use utils::{
     get_dob_from_mrz, get_document_number_from_mrz, get_expiry_date_from_mrz,
@@ -178,4 +179,36 @@ fn test_nullifier_independent_of_signing_time() {
     let (comm_a, _) = commit_to_disclosure_aadhaar(a, 1, 2, 3, 4);
     let (comm_b, _) = commit_to_disclosure_aadhaar(b, 1, 2, 3, 4);
     assert(comm_a != comm_b);
+}
+
+#[test]
+fn test_address_bounds_cover_the_address_fields() {
+    let v2 = sample_v2();
+    let (start, len) = address_bounds(v2.delimiters(18), true);
+    assert_address_fields(v2.data, start, len);
+
+    let v1 = address(QrBuilder::new()
+        .field("0")
+        .field("987620191231235959999")
+        .field("Priya")
+        .field("01-01-2000")
+        .field("F"))
+        .bytes(PHOTO);
+    let (start, len) = address_bounds(v1.delimiters(16), false);
+    assert_address_fields(v1.data, start, len);
+}
+
+// The fields of `address`, from "S/O Ram Kumar" to "Bengaluru", with the 10 delimiters between them
+fn assert_address_fields(data: [u8; AADHAAR_MAX_DATA_LENGTH], start: u32, len: u32) {
+    let first = "S/O Ram Kumar".as_bytes();
+    let last = "Bengaluru".as_bytes();
+    assert_eq(len, 108 + 10);
+    for i in 0..first.len() {
+        assert_eq(data[start + i], first[i]);
+    }
+    assert_eq(data[start + first.len()], 255);
+    for i in 0..last.len() {
+        assert_eq(data[start + len - last.len() + i], last[i]);
+    }
+    assert_eq(data[start + len], 255);
 }

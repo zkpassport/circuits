@@ -1,4 +1,4 @@
-use crate::{CANONICAL_ADDRESS_MAX_LEN, CANONICAL_ADDRESS_VERSION};
+use crate::{CANONICAL_ADDRESS_MAX_LEN, lines_to_canonical_address};
 use utils::{check_zero_padding, find_subarray_index, types::EContentData};
 
 /// The largest DG11 an address proof reads
@@ -9,7 +9,6 @@ global DG11_TAG: u32 = 0x6b;
 global DG11_ADDRESS_TAG: u32 = 0x5f42;
 // ICAO 9303 separates an address's lines with "<"
 global LINE_SEPARATOR: u8 = 0x3c;
-global LINE_FEED: u8 = 0x0a;
 // A tag, length and long-form length read near the end of DG11 stay inside this
 global READ_MARGIN: u32 = 5;
 
@@ -134,7 +133,15 @@ pub fn dg11_address(
     }
     assert(found, "DG11 has no address");
 
-    lines_to_canonical_address(bytes, address_start, address_end - address_start)
+    let address_len = address_end - address_start;
+    // Each line feed replaces at least one separator, so the text is never longer than the element
+    assert(address_len < CANONICAL_ADDRESS_MAX_LEN, "DG11 address is too long");
+    lines_to_canonical_address::<DG11_MAX_LEN + READ_MARGIN, CANONICAL_ADDRESS_MAX_LEN - 1>(
+        bytes,
+        address_start,
+        address_len,
+        LINE_SEPARATOR,
+    )
 }
 
 // One BER-TLV: a one- or two-byte tag, then a short length or a long one of one or two bytes
@@ -162,46 +169,6 @@ fn read_tlv(bytes: [u8; DG11_MAX_LEN + READ_MARGIN], offset: u32) -> Tlv {
         assert(length_byte < 0x80, "Unsupported DG11 length");
     }
     Tlv { tag, value_start, value_end: value_start + length }
-}
-
-fn lines_to_canonical_address(
-    bytes: [u8; DG11_MAX_LEN + READ_MARGIN],
-    start: u32,
-    len: u32,
-) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
-    // Each line feed replaces at least one separator, so the text is never longer than the element
-    assert(len < CANONICAL_ADDRESS_MAX_LEN, "DG11 address is too long");
-    // Writes always happen, to the slot past the address when a byte is dropped: a write inside a
-    // branch would merge the whole array at every step
-    let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
-    buffer[0] = CANONICAL_ADDRESS_VERSION;
-    let mut address_len = 1;
-    let mut separated = false;
-    for i in 0..CANONICAL_ADDRESS_MAX_LEN - 1 {
-        let in_address = i < len;
-        let byte = bytes[if in_address { start + i } else { 0 }];
-        let is_separator = byte == LINE_SEPARATOR;
-        let kept = in_address & !is_separator;
-        let fed = kept & separated & (address_len > 1);
-        buffer[if fed {
-            address_len
-        } else {
-            CANONICAL_ADDRESS_MAX_LEN
-        }] = LINE_FEED;
-        address_len += fed as u32;
-        buffer[if kept {
-            address_len
-        } else {
-            CANONICAL_ADDRESS_MAX_LEN
-        }] = byte;
-        address_len += kept as u32;
-        separated = if in_address { is_separator } else { separated };
-    }
-    let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
-    for i in 0..CANONICAL_ADDRESS_MAX_LEN {
-        address[i] = buffer[i];
-    }
-    (address, address_len)
 }
 
 mod tests {

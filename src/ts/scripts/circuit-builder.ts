@@ -143,6 +143,14 @@ const STATIC_CIRCUITS = [
     path: "./src/noir/bin/aadhaar/standard",
   },
   {
+    name: "address_aadhaar",
+    path: "./src/noir/bin/address/aadhaar/standard",
+  },
+  {
+    name: "address_aadhaar_evm",
+    path: "./src/noir/bin/address/aadhaar/evm",
+  },
+  {
     name: "oprf_auth",
     path: "./src/noir/bin/oprf-auth",
   },

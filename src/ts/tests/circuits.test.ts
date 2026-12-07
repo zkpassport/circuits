@@ -4404,3 +4404,146 @@ describe("address chip", () => {
     60000,
   )
 })
+
+describe("address aadhaar", () => {
+  // A QR code with an address, signed by a UIDAI leaf of a test registry, and the same QR code with
+  // another address signed by a key outside it. Made with @zkpassport/utils: buildAadhaarSignedData,
+  // getAadhaarCircuitInputs, calculateAadhaarCommitment and encodeAddress.
+  const FIXTURE = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "fixtures/aadhaar-address.json"), "utf8"),
+  )
+  const CIRCUIT = "address_aadhaar"
+  const HOLDER_LINK_SAME_DOCUMENT = 1
+  const ANCHORS = {
+    rootKeyLeaf: BigInt(FIXTURE.certificateRegistryRoot),
+    environment: 0,
+    appIdHash: 0n,
+  }
+
+  const addressInputs = (
+    request: AddressRequest,
+    overrides: { comm_in?: string; qr_data?: number[] } & Partial<typeof FIXTURE.forged> = {},
+  ) => ({
+    ...FIXTURE.inputs,
+    comm_in: FIXTURE.commOut,
+    current_date: nowTimestamp,
+    request: addressRequestInput(request),
+    nullifier_secret: "0x0",
+    service_scope: "0x0",
+    service_subscope: "0x0",
+    ...overrides,
+  })
+
+  let baseCircuit: Circuit
+  let circuit: Circuit
+  let evmCircuit: Circuit
+
+  beforeAll(() => {
+    baseCircuit = Circuit.from("aadhaar_id")
+    circuit = Circuit.from(CIRCUIT)
+    evmCircuit = Circuit.from(`${CIRCUIT}_evm`)
+  })
+
+  afterAll(async () => {
+    await baseCircuit.destroy()
+    await circuit.destroy()
+    await evmCircuit.destroy()
+  })
+
+  test("proves the address the QR code signs, on the commitment of its base proof", async () => {
+    const base = await baseCircuit.prove(FIXTURE.inputs, {
+      witness: await baseCircuit.solve(FIXTURE.inputs),
+      useCli: true,
+      circuitName: "aadhaar_id",
+    })
+    const commOut = BigInt(base.publicInputs[1])
+    expect(commOut).toEqual(BigInt(FIXTURE.commOut))
+
+    const request = { disclose: true }
+    const inputs = addressInputs(request, { comm_in: `0x${commOut.toString(16)}` })
+    const proof = await circuit.prove(inputs, {
+      witness: await circuit.solve(inputs),
+      useCli: true,
+      circuitName: CIRCUIT,
+    })
+
+    const expected = await addressParamCommitment(
+      addressCommittedInputs({
+        verificationMethod: 101,
+        holderLink: HOLDER_LINK_SAME_DOCUMENT,
+        anchors: ANCHORS,
+        address: canonicalAddress(FIXTURE.address),
+        request,
+      }),
+    )
+    expect(FIXTURE.address).toEqual(
+      "S/O Ram Kumar\nBengaluru\n12\nIndiranagar\n560038\nकर्नाटक\n100 Feet Road\nBengaluru",
+    )
+    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+    expect(getCommitmentInFromDisclosureProof(proof)).toEqual(commOut)
+    expect(getNullifierTypeFromDisclosureProof(proof)).toEqual(NullifierType.NONE)
+    expect(getNullifierFromDisclosureProof(proof)).toEqual(0n)
+  }, 300000)
+
+  test("commits the address without disclosing it, evm", async () => {
+    const request = { disclose: false }
+    const inputs = addressInputs(request)
+    const proof = await evmCircuit.prove(inputs, {
+      witness: await evmCircuit.solve(inputs),
+      useCli: true,
+      circuitName: `${CIRCUIT}_evm`,
+    })
+
+    const expected = addressEvmParamCommitment(
+      addressCommittedInputs({
+        verificationMethod: 101,
+        holderLink: HOLDER_LINK_SAME_DOCUMENT,
+        anchors: ANCHORS,
+        address: canonicalAddress(FIXTURE.address),
+        request,
+      }),
+    )
+    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+  }, 300000)
+
+  const tamperedQr = () => {
+    const qr = [...FIXTURE.inputs.qr_data]
+    // A digit of the PIN code
+    qr[qr.indexOf(0x35, FIXTURE.inputs.delimiter_indices[10])] = 0x36
+    return qr
+  }
+
+  test.each([
+    [
+      "an address signed by a key outside the certificate registry",
+      { disclose: true },
+      FIXTURE.forged,
+      "Certificate registry root mismatch",
+    ],
+    [
+      "a QR code altered after UIDAI signed it",
+      { disclose: true },
+      { qr_data: tamperedQr() },
+      // The RSA library fails one of its own constraints before the circuit's message
+      "Cannot satisfy constraint",
+    ],
+    [
+      "a QR code other than the one the base proof committed",
+      { disclose: true },
+      { comm_in: "0x1234" },
+      "Commitment from 3rd subproof doesn't match in disclosure proof",
+    ],
+    [
+      "a country list, which an Aadhaar address has no country for",
+      { disclose: true, countryInclusion: ["IND"] },
+      {},
+      "Address country lists need a self-declared address",
+    ],
+  ] as [string, AddressRequest, Parameters<typeof addressInputs>[1], string][])(
+    "refuses %s",
+    async (_, request, overrides, message) => {
+      await expect(circuit.solve(addressInputs(request, overrides))).rejects.toThrow(message)
+    },
+    120000,
+  )
+})

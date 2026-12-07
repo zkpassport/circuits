@@ -1,0 +1,13 @@
+[package]
+name = "address_aadhaar_evm"
+type = "bin"
+compiler_version = ">=1.0.0"
+
+[dependencies]
+aadhaar = { path = "../../../../lib/aadhaar" }
+commitment = { path = "../../../../lib/commitment/scoped-nullifier" }
+common = { path = "../../../../lib/commitment/common" }
+data_check_expiry = { path = "../../../../lib/data-check/expiry" }
+proof_of_address = { path = "../../../../lib/proof-of-address" }
+sig_check_rsa = { path = "../../../../lib/sig-check/rsa" }
+utils = { path = "../../../../lib/utils" }
