@@ -171,26 +171,35 @@ fn lines_to_canonical_address(
 ) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
     // Each line feed replaces at least one separator, so the text is never longer than the element
     assert(len < CANONICAL_ADDRESS_MAX_LEN, "DG11 address is too long");
-    let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
-    address[0] = CANONICAL_ADDRESS_VERSION;
+    // Writes always happen, to the slot past the address when a byte is dropped: a write inside a
+    // branch would merge the whole array at every step
+    let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
+    buffer[0] = CANONICAL_ADDRESS_VERSION;
     let mut address_len = 1;
     let mut separated = false;
     for i in 0..CANONICAL_ADDRESS_MAX_LEN - 1 {
         let in_address = i < len;
         let byte = bytes[if in_address { start + i } else { 0 }];
-        if in_address {
-            if byte == LINE_SEPARATOR {
-                separated = true;
-            } else {
-                if separated & (address_len > 1) {
-                    address[address_len] = LINE_FEED;
-                    address_len += 1;
-                }
-                address[address_len] = byte;
-                address_len += 1;
-                separated = false;
-            }
-        }
+        let is_separator = byte == LINE_SEPARATOR;
+        let kept = in_address & !is_separator;
+        let fed = kept & separated & (address_len > 1);
+        buffer[if fed {
+            address_len
+        } else {
+            CANONICAL_ADDRESS_MAX_LEN
+        }] = LINE_FEED;
+        address_len += fed as u32;
+        buffer[if kept {
+            address_len
+        } else {
+            CANONICAL_ADDRESS_MAX_LEN
+        }] = byte;
+        address_len += kept as u32;
+        separated = if in_address { is_separator } else { separated };
+    }
+    let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
+    for i in 0..CANONICAL_ADDRESS_MAX_LEN {
+        address[i] = buffer[i];
     }
     (address, address_len)
 }
