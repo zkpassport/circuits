@@ -49,6 +49,8 @@ import {
   packLeBytesAndHashPoseidon2,
   OPRF_ZERO_PROOF,
   SaltedValue,
+  calculatePrivateNullifier,
+  hashSaltDg1Dg2HashPrivateNullifier,
 } from "@zkpassport/utils"
 import type { IntegrityToDisclosureSalts, PackagedCertificatesFile, Query } from "@zkpassport/utils"
 import { beforeAll, afterAll, describe, expect, test } from "@jest/globals"
@@ -4209,4 +4211,196 @@ describe("aadhaar", () => {
       circuit.solve({ ...FIXTURE.inputs, delimiter_indices: delimiters }),
     ).rejects.toThrow("Delimiter index mismatch")
   })
+})
+
+describe("address chip", () => {
+  const CIRCUIT = "address_chip_dg_sha256_sig_256"
+  const SALTS = INTEGRITY_TO_DISCLOSURE_SALTS
+  const DG1 = Binary.fromHex("615B5F1F58").concat(Binary.from(MRZ_DE_JOHNNY)).toUInt8Array()
+  const EXPIRY = "300101"
+  const DG2_HASH_NORMALIZED = 12345n
+  const DG2_HASH_TYPE = 3n
+  const SOD_SIGNATURE = Uint8Array.from({ length: 256 }, (_, i) => (i * 13 + 7) % 256)
+  const NO_ANCHORS = { rootKeyLeaf: 0n, environment: 0, appIdHash: 0n }
+  const HOLDER_LINK_SAME_DOCUMENT = 1
+  const SHA256_OID = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]
+
+  const der = (tag: number, body: number[] | Uint8Array): number[] => {
+    const length =
+      body.length < 0x80
+        ? [body.length]
+        : body.length < 0x100
+          ? [0x81, body.length]
+          : [0x82, body.length >> 8, body.length & 0xff]
+    const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
+    return [...tagBytes, ...length, ...body]
+  }
+  const text = (value: string) => Array.from(new TextEncoder().encode(value))
+  const pad = (bytes: number[] | Uint8Array, length: number) => {
+    const out = new Uint8Array(length)
+    out.set(bytes)
+    return Array.from(out)
+  }
+
+  // A DG11 with its tag list, a name and the given address element
+  const dg11Of = (address: string) =>
+    Uint8Array.from(
+      der(0x6b, [
+        ...der(0x5c, [0x5f, 0x0e, 0x5f, 0x42]),
+        ...der(0x5f0e, text("MUSTERMANN<<ERIKA")),
+        ...der(0x5f42, text(address)),
+      ]),
+    )
+
+  // eContent: an LDS security object hashing DG1, DG2 and DG11 with SHA-256
+  const eContentFor = (dg11Hash: Uint8Array) =>
+    der(0x30, [
+      ...der(0x02, [0]),
+      ...der(0x30, [...SHA256_OID, 0x05, 0x00]),
+      ...der(0x30, [
+        ...der(0x30, [...der(0x02, [1]), ...der(0x04, sha256(DG1))]),
+        ...der(0x30, [...der(0x02, [2]), ...der(0x04, new Uint8Array(32).fill(2))]),
+        ...der(0x30, [...der(0x02, [11]), ...der(0x04, dg11Hash)]),
+      ]),
+    ])
+
+  async function chipInputs(
+    request: AddressRequest,
+    opts: { dg11?: Uint8Array; eContentDg11?: Uint8Array; signedSignature?: Uint8Array } = {},
+  ) {
+    const dg11 = opts.dg11 ?? dg11Of("HEIDESTRASSE 17<51147 KÖLN")
+    const eContent = pad(eContentFor(sha256(opts.eContentDg11 ?? dg11)), 700)
+    const dg1 = pad(DG1, 95)
+    // The signature the ID's integrity check committed, which may differ from the one given here
+    const privateNullifier = (
+      await calculatePrivateNullifier(
+        Binary.from(dg1),
+        Binary.from(eContent),
+        Binary.from(opts.signedSignature ?? SOD_SIGNATURE),
+      )
+    ).toBigInt()
+    const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
+      SALTS,
+      Binary.from(dg1),
+      EXPIRY,
+      DG2_HASH_NORMALIZED,
+      Number(DG2_HASH_TYPE),
+      privateNullifier,
+    )
+    return {
+      comm_in: commIn.toHex(),
+      current_date: nowTimestamp,
+      salted_private_nullifier: SaltedValue.fromValue(
+        SALTS.privateNullifierSalt,
+        privateNullifier,
+      ).formatForInput(),
+      salted_expiry_date: SaltedValue.fromValue(
+        SALTS.expiryDateSalt,
+        EXPIRY.split("").map((char) => char.charCodeAt(0)),
+      ).formatForInput(),
+      salted_dg1: SaltedValue.fromValue(SALTS.dg1Salt, dg1).formatForInput(),
+      salted_dg2_hash: SaltedValue.fromValue(
+        SALTS.dg2HashSalt,
+        DG2_HASH_NORMALIZED,
+      ).formatForInput(),
+      salted_dg2_hash_type: SaltedValue.fromValue(
+        SALTS.dg2HashSalt,
+        DG2_HASH_TYPE,
+      ).formatForInput(),
+      e_content: eContent,
+      sod_signature: Array.from(SOD_SIGNATURE),
+      dg11: pad(dg11, 1024),
+      dg11_len: dg11.length,
+      request: addressRequestInput(request),
+      nullifier_secret: "0x0",
+      service_scope: "0x0",
+      service_subscope: "0x0",
+    }
+  }
+
+  let circuit: Circuit
+  let evmCircuit: Circuit
+
+  beforeAll(() => {
+    circuit = Circuit.from(CIRCUIT)
+    evmCircuit = Circuit.from(`${CIRCUIT}_evm`)
+  })
+
+  afterAll(async () => {
+    await circuit.destroy()
+    await evmCircuit.destroy()
+  })
+
+  test("proves the address DG11 signs, disclosed, with no nullifier", async () => {
+    const request = { disclose: true }
+    const inputs = await chipInputs(request)
+    const proof = await circuit.prove(inputs as any, {
+      witness: await circuit.solve(inputs as any),
+      useCli: true,
+      circuitName: CIRCUIT,
+    })
+
+    const expected = await addressParamCommitment(
+      addressCommittedInputs({
+        verificationMethod: 100,
+        holderLink: HOLDER_LINK_SAME_DOCUMENT,
+        anchors: NO_ANCHORS,
+        address: canonicalAddress("HEIDESTRASSE 17\n51147 KÖLN"),
+        request,
+      }),
+    )
+    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+    expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
+    expect(getNullifierTypeFromDisclosureProof(proof)).toEqual(NullifierType.NONE)
+    expect(getNullifierFromDisclosureProof(proof)).toEqual(0n)
+  }, 180000)
+
+  test("commits the address without disclosing it, evm", async () => {
+    const request = { disclose: false }
+    const inputs = await chipInputs(request, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
+    const proof = await evmCircuit.prove(inputs as any, {
+      witness: await evmCircuit.solve(inputs as any),
+      useCli: true,
+      circuitName: `${CIRCUIT}_evm`,
+    })
+
+    const expected = addressEvmParamCommitment(
+      addressCommittedInputs({
+        verificationMethod: 100,
+        holderLink: HOLDER_LINK_SAME_DOCUMENT,
+        anchors: NO_ANCHORS,
+        address: canonicalAddress("HEIDESTRASSE 17\n51147 KOELN"),
+        request,
+      }),
+    )
+    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+  }, 180000)
+
+  test.each([
+    [
+      "a DG11 other than the one eContent signs",
+      { disclose: true },
+      { eContentDg11: dg11Of("ANOTHER STREET 1<10115 BERLIN") },
+      "Hash of DG11 not found in eContent",
+    ],
+    [
+      "eContent from a signature the ID wasn't checked with",
+      { disclose: true },
+      { signedSignature: new Uint8Array(256).fill(9) },
+      "eContent is not the one the ID was checked with",
+    ],
+    [
+      "a country list, which a chip address has no country for",
+      { disclose: true, countryInclusion: ["DEU"] },
+      {},
+      "Address country lists need a self-declared address",
+    ],
+  ] as [string, AddressRequest, Parameters<typeof chipInputs>[1], string][])(
+    "refuses %s",
+    async (_, request, opts, message) => {
+      const inputs = await chipInputs(request, opts)
+      await expect(circuit.solve(inputs as any)).rejects.toThrow(message)
+    },
+    60000,
+  )
 })

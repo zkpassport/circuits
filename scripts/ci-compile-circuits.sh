@@ -84,6 +84,8 @@ FACEMATCH=(
     "attested_id_ios_evm"
     "address_attested_ios"
     "address_attested_ios_evm"
+    "address_chip_dg_sha256_sig_256"
+    "address_chip_dg_sha256_sig_256_evm"
     "address_attested_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
     "address_attested_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256_evm"
     "attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"

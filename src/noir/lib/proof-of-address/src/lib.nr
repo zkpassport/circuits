@@ -5,6 +5,7 @@ use inclusion_check_country::{check_country_list_padding, unsafe_get_index};
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
 
+pub mod chip;
 pub mod tests;
 
 /// The committed inputs' fixed size: tag-length-value sub-records, then zeros
