@@ -2,8 +2,8 @@ use poseidon::poseidon2::Poseidon2;
 use utils::constants::{PROOF_TYPE_ATTESTED_ID, PROOF_TYPE_FACEMATCH};
 
 // Every face match and attested ID proof, iOS or Android, commits to the same six parameters.
-// `integrity_public_key_hash` and `revocation_root` are 0 on iOS, where there is no Play Integrity
-// key and no published revocation list.
+// `integrity_anchor` is the hardware integrity anchor on Android. It and `revocation_root` are 0
+// on iOS, where there is no boot key allowlist and no published revocation list.
 
 global FACEMATCH_PARAM_COMMITMENT_EVM_BYTES: u32 = 133;
 
@@ -11,7 +11,7 @@ pub fn calculate_param_commitment(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -20,7 +20,7 @@ pub fn calculate_param_commitment(
         root_key_leaf,
         environment,
         app_id_hash,
-        integrity_public_key_hash,
+        integrity_anchor,
         facematch_mode,
         revocation_root,
     )
@@ -30,7 +30,7 @@ pub fn calculate_param_commitment_sha2(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -39,7 +39,7 @@ pub fn calculate_param_commitment_sha2(
         root_key_leaf,
         environment,
         app_id_hash,
-        integrity_public_key_hash,
+        integrity_anchor,
         facematch_mode,
         revocation_root,
     )
@@ -51,7 +51,7 @@ pub fn calculate_attested_id_param_commitment(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -60,7 +60,7 @@ pub fn calculate_attested_id_param_commitment(
         root_key_leaf,
         environment,
         app_id_hash,
-        integrity_public_key_hash,
+        integrity_anchor,
         facematch_mode,
         revocation_root,
     )
@@ -70,7 +70,7 @@ pub fn calculate_attested_id_param_commitment_sha2(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -79,7 +79,7 @@ pub fn calculate_attested_id_param_commitment_sha2(
         root_key_leaf,
         environment,
         app_id_hash,
-        integrity_public_key_hash,
+        integrity_anchor,
         facematch_mode,
         revocation_root,
     )
@@ -90,7 +90,7 @@ fn param_commitment(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -100,7 +100,7 @@ fn param_commitment(
         root_key_leaf,
         environment as Field,
         app_id_hash,
-        integrity_public_key_hash,
+        integrity_anchor,
         facematch_mode as Field,
         revocation_root,
     ];
@@ -112,7 +112,7 @@ fn param_commitment_sha2(
     root_key_leaf: Field,
     environment: u8,
     app_id_hash: Field,
-    integrity_public_key_hash: Field,
+    integrity_anchor: Field,
     facematch_mode: u8,
     revocation_root: Field,
 ) -> Field {
@@ -134,11 +134,11 @@ fn param_commitment_sha2(
         params[base_offset + i] = app_id_hash_bytes[i];
     }
     base_offset += app_id_hash_bytes.len();
-    let integrity_public_key_hash_bytes: [u8; 32] = integrity_public_key_hash.to_be_bytes();
-    for i in 0..integrity_public_key_hash_bytes.len() {
-        params[base_offset + i] = integrity_public_key_hash_bytes[i];
+    let integrity_anchor_bytes: [u8; 32] = integrity_anchor.to_be_bytes();
+    for i in 0..integrity_anchor_bytes.len() {
+        params[base_offset + i] = integrity_anchor_bytes[i];
     }
-    base_offset += integrity_public_key_hash_bytes.len();
+    base_offset += integrity_anchor_bytes.len();
     params[base_offset] = facematch_mode;
     base_offset += 1;
     let revocation_root_bytes: [u8; 32] = revocation_root.to_be_bytes();

@@ -1,4 +1,7 @@
-use constants::{ATTESTATION_TYPE_ATTESTED_ID, CLIENT_DATA_HASH_LEN};
+use constants::{
+    ATTESTATION_MAX_AGE_SECONDS, ATTESTATION_MAX_CLOCK_SKEW_SECONDS, ATTESTATION_TYPE_ATTESTED_ID,
+    CLIENT_DATA_HASH_LEN,
+};
 use data_check_tbs_pubkey::verify_ecdsa_pubkey_in_tbs;
 use date::Date;
 use sha256;
@@ -91,6 +94,12 @@ pub fn get_tbs_not_before_timestamp<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]
         day[i] = not_before[i];
     }
     Date::from_bytes_long_year(day).to_timestamp()
+}
+
+/// Whether an attestation dated `attested_at` (unix seconds) can back a proof dated `current_date`
+pub fn is_attestation_fresh(attested_at: u64, current_date: u64) -> bool {
+    (attested_at <= current_date + ATTESTATION_MAX_CLOCK_SKEW_SECONDS)
+        & (current_date <= attested_at + ATTESTATION_MAX_AGE_SECONDS)
 }
 
 /// Extract the dg2 hash from the clientData of an attested ID (an ID read by camera), whose

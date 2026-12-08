@@ -493,7 +493,7 @@ use commitment::{calculate_attested_digest, commit_to_disclosure_attested};` : `
 use data_check_expiry::check_expiry_from_date;`}
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
 use facematch::{
-    android::{get_app_id_from_credential_tbs, constants::INTEGRITY_TOKEN_MAX_LENGTH, token::{is_integrity_token_fresh, verify_integrity_token, verify_nonce, verify_integrity_token_signature, parse_integrity_token}, get_tbs_serial_number, revocation::{assert_serial_not_revoked, RevocationProof}}, calculate_attestation_registry_leaf,
+    android::{constants::ANDROID_BOOT_KEY_ALLOWLIST_DEPTH, get_key_description, get_tbs_serial_number, hardware::{calculate_hardware_integrity_anchor, verify_hardware_device_state}, revocation::{assert_serial_not_revoked, RevocationProof}}, calculate_attestation_registry_leaf,${attested ? "" : " is_attestation_fresh,"}
     get_client_data_hash, prepare_client_data_hash_for_signature, get_facematch_mode_from_client_data, get_tbs_hash_sha256,
     get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : "verify_dg2_hash_in_client_data"}
 };
@@ -506,8 +506,8 @@ use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};
 
 ${unconstrained ? "unconstrained " : ""}fn main(
-    ${attested ? `// The integrity token's timestamp (seconds), public so the outer proof can check the
-    // attestation is recent
+    ${attested ? `// When the attested key was created (unix seconds), public so the outer proof can check
+    // the attestation is recent
     current_date: pub u64,
     salted_dg1: SaltedValue<DG1Data>,
     expiry_date_salt: Field,
@@ -560,7 +560,8 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // P-256 signature from the credential (i.e. leaf) certificate over the client data TBS
     client_data_sig: [u8; 64],
     // @committed
-    // environment is committed to (via parameter commitment) and can be verified outside the circuit
+    // environment is committed to (via parameter commitment). The circuit does not derive it: a
+    // verifier accepts production only with the anchor of the production signing certificate
     environment: u8, // APP_ATTEST_ENV_DEVELOPMENT (0) or APP_ATTEST_ENV_PRODUCTION (1)
     // @committed
     // Hash of app_id is committed to (via parameter commitment) and can be verified outside the circuit
@@ -568,14 +569,13 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     ${attested ? "" : `// @committed
     // facematch_mode is commitment to (via parameter commitment) and can be verified outside the circuit
     facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)`}
-    // The bytes of the JSON integrity token from Play Integrity API
-    integrity_token: [u8; INTEGRITY_TOKEN_MAX_LENGTH],
-    // The signature over the integrity token (ECDSA P-256 with SHA-256)
-    integrity_token_signature: [u8; 64],
     // @committed
-    // Hash of play_integrity_public_key is committed to (via parameter commitment) and can be verified outside the circuit
-    // Play Integrity's public key behind the signature over the integrity token
-    play_integrity_public_key: [u8; 64],
+    // The root of the tree of verified boot keys accepted for a user-installed OS is committed to
+    // (via the hardware integrity anchor in the parameter commitment)
+    boot_key_allowlist_root: Field,
+    // Where the device's verified boot key sits in that tree; unused when the OEM key booted the OS
+    boot_key_index: Field,
+    boot_key_path: [Field; ANDROID_BOOT_KEY_ALLOWLIST_DEPTH],
     ${attested ? `) -> pub (Field, Field, Field) {` : `nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -661,10 +661,12 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     assert_serial_not_revoked(revocation_root, get_tbs_serial_number(intermediate_${index + 1}_tbs), intermediate_${index + 1}_revocation_proof);
     `).join("")}
 
-    // Verify the app ID in the credential certificate TBS matches the expected app ID
-    let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
-        get_app_id_from_credential_tbs(credential_tbs);
-    assert(tbs_app_id == app_id, "Failed to verify app_id");
+    // The key attestation alone vouches for the device and the app: a hardware-backed key, a
+    // locked bootloader, an OS that booted verified, and the package the APK signer vouches for
+    let key_description = get_key_description::<_, APP_ID_MAX_LEN>(credential_tbs);
+    verify_hardware_device_state(key_description, boot_key_allowlist_root, boot_key_index, boot_key_path);
+    let app_id_length = key_description.app_id_length;
+    assert(key_description.app_id == app_id, "Failed to verify app_id");
 
     ${attested ? `// The face match is the only thing binding a camera-read ID to a person, so it must be strict
     let facematch_mode = FACEMATCH_MODE_STRICT;
@@ -692,34 +694,14 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         "Failed to verify dg2_hash in client_data",
     );`}
 
-    // Verify the integrity token
-    let parsed_integrity_token = parse_integrity_token(integrity_token);
-    let integrity_token_response = verify_integrity_token(parsed_integrity_token, app_id, app_id_length);
-    assert(
-        integrity_token_response.environment == environment,
-        "Failed to verify integrity token environment",
-    );
-    ${attested ? `// The date is the integrity token's, issued with the attestation, so the outer proof's
+    ${attested ? `// The date is the attested key's, created for this attestation, so the outer proof's
     // recency check measures the face match, not when this proof was made
-    assert(current_date == integrity_token_response.timestamp, "Date is not the integrity token's");
+    assert(current_date == key_description.key_creation_timestamp, "Date is not the attested key's");
 ` : `assert(
-        is_integrity_token_fresh(integrity_token_response.timestamp, current_date),
-        "Integrity token is too old for the current date",
+        is_attestation_fresh(key_description.key_creation_timestamp, current_date),
+        "Attestation is too old for the current date",
     );
 `}
-    // Verify the signature over the integrity token
-    let (play_integrity_public_key_x, play_integrity_public_key_y) = split_array(play_integrity_public_key);
-    assert(
-        verify_integrity_token_signature(integrity_token, play_integrity_public_key_x, play_integrity_public_key_y, integrity_token_signature),
-        "Failed to verify integrity token signature",
-    );
-
-    // Verify the nonce
-    assert(
-        verify_nonce(integrity_token_response.nonce, client_data_hash, client_data_sig),
-        "Failed to verify nonce from integrity token",
-    );
-
     ${attested ? `let (comm_out, _private_nullifier) = commit_to_disclosure_attested(
         salted_dg1,
         expiry_date_salt,
@@ -750,9 +732,9 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     );`}
 
     let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
-    let play_integrity_public_key_hash = poseidon2_hash_packed(play_integrity_public_key, play_integrity_public_key.len());
+    let integrity_anchor = calculate_hardware_integrity_anchor(boot_key_allowlist_root, key_description.app_signing_digest);
     let param_commitment =
-        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);
+        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, integrity_anchor, facematch_mode, revocation_root);
 
     ${attested ? "(comm_out, param_commitment, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID)" : "(param_commitment, nullifier_type, nullifier, oprf_pk_hash)"}
 }
@@ -1117,8 +1099,8 @@ ${unconstrained ? "unconstrained " : ""}fn main(
             | (verification_method == VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID),
         "Not a Tier 2 verification method",
     );
-    // The attestation's date: the integrity token's on Android, the App Attest credential
-    // certificate's notBefore on iOS (a fresh key is attested for every face match)
+    // The attestation's date: the attested key's creation time on Android, the App Attest
+    // credential certificate's notBefore on iOS (a fresh key is attested for every face match)
     let attested_date = attested_id_proof.public_inputs[0] as u64;
     let comm_out = attested_id_proof.public_inputs[1];
     let attested_param_commitment = attested_id_proof.public_inputs[2];

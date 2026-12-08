@@ -168,7 +168,7 @@ pub global VERIFICATION_METHOD_JPKI: Field = 102;
 pub global VERIFICATION_METHOD_ISO_MDOC: Field = 103;
 // The data page read by camera on iOS, attested by App Attest with a strict face match
 pub global VERIFICATION_METHOD_ATTESTED_CAPTURE_IOS: Field = 200;
-// The data page read by camera on Android, attested by Play Integrity with a strict face match
+// The data page read by camera on Android, attested by key attestation with a strict face match
 pub global VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID: Field = 201;
 
 // P<AUSSILVERHAND<<JOHNNY<<<<<<<<<<<<<<<<<<<<<PA1234567_AUS881112_M300101_<CYBERCITY<<<<<<

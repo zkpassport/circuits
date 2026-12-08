@@ -10,7 +10,7 @@ import {
 } from "@zkpassport/utils"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 
-// Synthetic App Attest (iOS) and key attestation + Play Integrity (Android) inputs for the
+// Synthetic App Attest (iOS) and key attestation (Android) inputs for the
 // attested_id circuits. The root keys are circuit inputs, so a self-made chain proves.
 
 export const DG1_LENGTH = 95
@@ -18,7 +18,7 @@ export const CLIENT_DATA_MAX_LEN = 169
 const AUTH_DATA_MAX_LEN = 384
 const CREDENTIAL_TBS_MAX_LEN = 1000
 const APP_ID_MAX_LEN = 100
-const INTEGRITY_TOKEN_MAX_LENGTH = 1024
+const BOOT_KEY_ALLOWLIST_DEPTH = 8
 const ATTESTATION_KEY_TYPE_APPLE = 1
 const ATTESTATION_KEY_TYPE_GOOGLE = 2
 const PROOF_TYPE_FACEMATCH = 10n
@@ -329,7 +329,7 @@ export async function calculateAttestationParamCommitment(opts: {
   rootKey: Uint8Array
   environment: number
   appId: string
-  integrityPublicKey?: Uint8Array
+  integrityAnchor?: bigint
   mode: number
   revocationRoot?: bigint
 }): Promise<bigint> {
@@ -339,9 +339,7 @@ export async function calculateAttestationParamCommitment(opts: {
     ),
     environment: BigInt(opts.environment),
     appIdHash: await packLeBytesAndHashPoseidon2(enc(opts.appId)),
-    integrityAnchor: opts.integrityPublicKey
-      ? await packLeBytesAndHashPoseidon2(opts.integrityPublicKey)
-      : 0n,
+    integrityAnchor: opts.integrityAnchor ?? 0n,
     mode: BigInt(opts.mode),
     revocationRoot: opts.revocationRoot ?? 0n,
   })
@@ -467,39 +465,102 @@ export async function buildIosAttestedIdInputs(
 }
 
 export const ANDROID_APP_ID = "app.zkpassport.test"
-// base64url('{"alg":"ES256"}')
-const JWS_HEADER_BASE64 = "eyJhbGciOiJFUzI1NiJ9"
+export const ANDROID_SIGNING_DIGEST = sha256(enc("signing certificate"))
+export const ANDROID_BOOT_KEY = sha256(enc("verified boot key"))
 
-function androidKeyDescription(appId: string): Uint8Array {
+export const SECURITY_LEVEL_SOFTWARE = 0
+export const SECURITY_LEVEL_TRUSTED_ENVIRONMENT = 1
+export const VERIFIED_BOOT_STATE_VERIFIED = 0
+export const VERIFIED_BOOT_STATE_SELF_SIGNED = 1
+export const VERIFIED_BOOT_STATE_UNVERIFIED = 2
+
+export type AndroidDeviceState = {
+  securityLevel?: number
+  deviceLocked?: boolean
+  verifiedBootState?: number
+  /** The rootOfTrust goes in softwareEnforced, where the OS and not the secure chip writes it */
+  rootOfTrustInSoftware?: boolean
+}
+
+const bigEndian = (value: bigint) => {
+  const hex = value.toString(16)
+  const bytes = Buffer.from(hex.length % 2 ? `0${hex}` : hex, "hex")
+  return bytes[0] >= 0x80 ? concat(new Uint8Array([0]), bytes) : new Uint8Array(bytes)
+}
+
+function androidKeyDescription(appId: string, createdAt: number, state: AndroidDeviceState) {
+  const securityLevel = state.securityLevel ?? SECURITY_LEVEL_TRUSTED_ENVIRONMENT
   const attestationApplicationId = seq(
     set(seq(octets(enc(appId)), int(1))),
-    set(octets(sha256(enc("signing certificate")))),
+    set(octets(ANDROID_SIGNING_DIGEST)),
+  )
+  const rootOfTrust = tlv(
+    [0xbf, 0x85, 0x40],
+    seq(
+      octets(ANDROID_BOOT_KEY),
+      tlv(0x01, new Uint8Array([(state.deviceLocked ?? true) ? 0xff : 0x00])),
+      enumerated(state.verifiedBootState ?? VERIFIED_BOOT_STATE_VERIFIED),
+      octets(sha256(enc("verified boot hash"))),
+    ),
   )
   return seq(
     int(200),
-    enumerated(1),
+    enumerated(securityLevel),
     int(200),
-    enumerated(1),
+    enumerated(securityLevel),
     octets(sha256(enc("attestation challenge"))),
     octets(),
-    seq(tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId))),
-    seq(),
+    seq(
+      tlv([0xbf, 0x85, 0x3d], tlv(0x02, bigEndian(BigInt(createdAt) * 1000n))),
+      ...(state.rootOfTrustInSoftware ? [rootOfTrust] : []),
+      tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId)),
+    ),
+    seq(...(state.rootOfTrustInSoftware ? [] : [rootOfTrust])),
   )
+}
+
+/** The slot of the parameter commitment that names the boot key allowlist and the APK signer */
+export async function calculateHardwareIntegrityAnchor(
+  bootKeyAllowlistRoot: bigint,
+  signingDigest: Uint8Array,
+): Promise<bigint> {
+  return poseidon2HashAsync([bootKeyAllowlistRoot, await packLeBytesAndHashPoseidon2(signingDigest)])
+}
+
+/** A boot key allowlist holding one key at index 0, and that key's proof */
+export async function getBootKeyAllowlist(bootKey: Uint8Array) {
+  let root = await packLeBytesAndHashPoseidon2(bootKey)
+  for (let level = 0; level < BOOT_KEY_ALLOWLIST_DEPTH; level++) {
+    root = await poseidon2HashAsync([root, 0n])
+  }
+  return { root, inputs: getBootKeyInputs(root) }
+}
+
+/** Boot key inputs of an Android circuit; the index and path only matter for a self-signed OS */
+export function getBootKeyInputs(allowlistRoot = 0n) {
+  return {
+    boot_key_allowlist_root: toHex(allowlistRoot),
+    boot_key_index: toHex(0n),
+    boot_key_path: Array.from({ length: BOOT_KEY_ALLOWLIST_DEPTH }, () => toHex(0n)),
+  }
 }
 
 /**
  * Inputs for attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256: a P-384 root, one P-256
- * intermediate, a key attestation credential certificate and a Play Integrity token that meets
- * every check, so the environment is production.
+ * intermediate and a key attestation credential certificate reporting a locked device that
+ * booted a verified OS, unless `device` says otherwise.
  */
 export async function buildAndroidAttestedIdInputs(
-  opts: AttestationOptions & { currentDate: number },
+  opts: AttestationOptions & {
+    currentDate: number
+    device?: AndroidDeviceState
+    bootKeyAllowlistRoot?: bigint
+  },
 ) {
   const appId = opts.appId ?? ANDROID_APP_ID
   const root = Key.p384("android root")
   const intermediate = Key.p256("android intermediate")
   const credential = Key.p256("android credential")
-  const playIntegrity = Key.p256("play integrity")
   const { clientData, inputs } = attestedIdBaseInputs(opts)
 
   const intermediateTbs = tbsCertificate({
@@ -513,40 +574,31 @@ export async function buildAndroidAttestedIdInputs(
     subject: "Android Keystore Key",
     signatureOid: OID_ECDSA_SHA256,
     subjectKey: credential,
-    extensions: [extension(OID_ANDROID_KEY_ATTESTATION, androidKeyDescription(appId))],
+    extensions: [
+      extension(
+        OID_ANDROID_KEY_ATTESTATION,
+        androidKeyDescription(appId, opts.currentDate, opts.device ?? {}),
+      ),
+    ],
   })
 
   const clientDataHash = await getClientDataHash(clientData)
   const clientDataSig = credential.sign(sha256(clientDataHash))
-  const nonce = Buffer.from(sha256(concat(clientDataHash, clientDataSig))).toString("base64url")
-  const token = JSON.stringify({
-    requestDetails: {
-      requestPackageName: appId,
-      timestampMillis: `${opts.currentDate * 1000}`,
-      nonce: `${nonce}=`,
-    },
-    appIntegrity: {
-      appRecognitionVerdict: "PLAY_RECOGNIZED",
-      packageName: appId,
-      certificateSha256Digest: ["c2lnbmluZyBjZXJ0aWZpY2F0ZQ"],
-      versionCode: "1",
-    },
-    deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] },
-    accountDetails: { appLicensingVerdict: "LICENSED" },
-    environmentDetails: { playProtectVerdict: "NO_ISSUES" },
-  }).replace("=", "\\u003d")
-  const tokenBytes = enc(token)
-  const signedPayload = enc(`${JWS_HEADER_BASE64}.${Buffer.from(tokenBytes).toString("base64url")}`)
+  const bootKeyAllowlistRoot = opts.bootKeyAllowlistRoot ?? 0n
 
   const { root: revocationRoot } = await getEmptyRevocationTree()
   return {
     rootKey: root.publicKey,
     appId,
     environment: 1,
-    playIntegrityPublicKey: playIntegrity.publicKey,
+    integrityAnchor: await calculateHardwareIntegrityAnchor(
+      bootKeyAllowlistRoot,
+      ANDROID_SIGNING_DIGEST,
+    ),
     revocationRoot,
     inputs: {
       ...(await getEmptyRevocationInputs(1)),
+      ...getBootKeyInputs(bootKeyAllowlistRoot),
       current_date: opts.currentDate,
       ...inputs,
       root_key: Array.from(root.publicKey),
@@ -560,9 +612,6 @@ export async function buildAndroidAttestedIdInputs(
       client_data_sig: Array.from(clientDataSig),
       environment: 1,
       app_id: pad(enc(appId), APP_ID_MAX_LEN),
-      integrity_token: pad(tokenBytes, INTEGRITY_TOKEN_MAX_LENGTH),
-      integrity_token_signature: Array.from(playIntegrity.sign(sha256(signedPayload))),
-      play_integrity_public_key: Array.from(playIntegrity.publicKey),
     },
   }
 }
