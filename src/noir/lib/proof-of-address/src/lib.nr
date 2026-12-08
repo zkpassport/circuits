@@ -13,15 +13,16 @@ pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 2048;
 /// A canonical address: its version byte, then UTF-8 text
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
-/// What the device attests: address length, padded address, country, padded DG1, location
-pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + 3 + DG1_LEN + LOCATION_LEN;
 pub global DG1_LEN: u32 = 95;
 /// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
 pub global LOCATION_LEN: u32 = 21;
+/// What the device attests: address length, padded address, country, padded DG1, location
+pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + 3 + DG1_LEN + LOCATION_LEN;
 pub global COUNTRY_LIST_LEN: u32 = 200;
-/// Method (2), holder link (1), anchors (129)
-pub global CORE_LEN: u32 = 132;
-pub global ANCHORS_LEN: u32 = 129;
+/// Root key leaf, environment, app id hash, integrity anchor, revocation root
+pub global ANCHORS_LEN: u32 = 32 + 1 + 32 + 32 + 32;
+/// Method, holder link, anchors
+global CORE_LEN: u32 = 2 + 1 + ANCHORS_LEN;
 
 pub global ADDRESS_CORE: u8 = 1;
 pub global ADDRESS_DISCLOSE: u8 = 2;
@@ -38,6 +39,20 @@ pub struct AddressCore {
     pub verification_method: u16,
     pub holder_link: u8,
     pub anchors: [u8; ANCHORS_LEN],
+}
+
+impl AddressCore {
+    fn to_bytes(self) -> [u8; CORE_LEN] {
+        let method: [u8; 2] = utils::encode_integer_over_bytes(self.verification_method as u32);
+        let mut bytes = [0 as u8; CORE_LEN];
+        bytes[0] = method[0];
+        bytes[1] = method[1];
+        bytes[2] = self.holder_link;
+        for i in 0..ANCHORS_LEN {
+            bytes[3 + i] = self.anchors[i];
+        }
+        bytes
+    }
 }
 
 /// What the request asks of the address. A country list is all zeros when not asked for.
@@ -59,16 +74,19 @@ pub fn attested_anchors(
 ) -> [u8; ANCHORS_LEN] {
     let mut anchors = [0 as u8; ANCHORS_LEN];
     let root: [u8; 32] = root_key_leaf.to_be_bytes();
-    let app: [u8; 32] = app_id_hash.to_be_bytes();
-    let integrity: [u8; 32] = integrity_anchor.to_be_bytes();
-    let revocation: [u8; 32] = revocation_root.to_be_bytes();
     for i in 0..32 {
         anchors[i] = root[i];
-        anchors[33 + i] = app[i];
-        anchors[65 + i] = integrity[i];
-        anchors[97 + i] = revocation[i];
     }
     anchors[32] = environment;
+    let mut offset = 33;
+    let rest: [[u8; 32]; 3] =
+        [app_id_hash.to_be_bytes(), integrity_anchor.to_be_bytes(), revocation_root.to_be_bytes()];
+    for value in rest {
+        for i in 0..32 {
+            anchors[offset + i] = value[i];
+        }
+        offset += 32;
+    }
     anchors
 }
 
@@ -84,7 +102,7 @@ pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
 
 /// Whether a verification method is a self-declared address (300-399). Only such an address
 /// carries a country, and it always carries one location reading.
-pub fn is_self_declared(verification_method: u16) -> bool {
+fn is_self_declared(verification_method: u16) -> bool {
     (verification_method >= 300) & (verification_method < 400)
 }
 
@@ -197,22 +215,14 @@ pub fn committed_inputs(
     inputs
 }
 
-pub unconstrained fn unsafe_format_committed_inputs(
+unconstrained fn unsafe_format_committed_inputs(
     core: AddressCore,
     request: AddressRequest,
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     location: [u8; LOCATION_LEN],
 ) -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
     let mut out = [0 as u8; ADDRESS_COMMITTED_INPUTS_LEN];
-    let method: [u8; 2] = utils::encode_integer_over_bytes(core.verification_method as u32);
-    let mut value = [0 as u8; CORE_LEN];
-    value[0] = method[0];
-    value[1] = method[1];
-    value[2] = core.holder_link;
-    for i in 0..ANCHORS_LEN {
-        value[3 + i] = core.anchors[i];
-    }
-    let mut offset = write_record(&mut out, 0, ADDRESS_CORE, value);
+    let mut offset = write_record(&mut out, 0, ADDRESS_CORE, core.to_bytes());
     if request.disclose {
         offset = write_record(&mut out, offset, ADDRESS_DISCLOSE, address);
     }
@@ -245,15 +255,7 @@ fn check_committed_inputs(
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     location: [u8; LOCATION_LEN],
 ) {
-    let method: [u8; 2] = utils::encode_integer_over_bytes(core.verification_method as u32);
-    let mut value = [0 as u8; CORE_LEN];
-    value[0] = method[0];
-    value[1] = method[1];
-    value[2] = core.holder_link;
-    for i in 0..ANCHORS_LEN {
-        value[3 + i] = core.anchors[i];
-    }
-    let mut offset = check_record(inputs, 0, ADDRESS_CORE, value);
+    let mut offset = check_record(inputs, 0, ADDRESS_CORE, core.to_bytes());
     if request.disclose {
         offset = check_record(inputs, offset, ADDRESS_DISCLOSE, address);
     }
