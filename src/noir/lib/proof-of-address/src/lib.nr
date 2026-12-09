@@ -9,8 +9,8 @@ use utils::constants::PROOF_TYPE_ADDRESS;
 pub mod chip;
 pub mod tests;
 
-/// Size of an address proof's committed inputs, the bytes its parameter commitment covers. Bind
-/// commits to the same size. The three sub-records below take at most 418 bytes.
+/// Size of an address proof's committed inputs, the bytes its parameter commitment covers. The
+/// three sub-records below take at most 418 bytes.
 pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
 
 /// A canonical address is a version byte, then the address lines in UTF-8, joined by "\n".
@@ -20,9 +20,13 @@ pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
 global LINE_FEED: u8 = 0x0a;
 
+/// Size of DG1, the machine-readable zone of the holder's ID, zero-padded as every circuit takes it
 pub global DG1_LEN: u32 = 95;
 
-/// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
+/// Size of a location reading, the phone's position when the user approves a request for an
+/// address they typed: a present flag (1 byte), latitude and longitude in 1e-5 degrees (4 bytes
+/// each, signed), accuracy in metres (4 bytes) and Unix time in seconds (8 bytes). An address from
+/// a document has 21 zero bytes in its place.
 pub global LOCATION_LEN: u32 = 21;
 
 /// Size of the address statement that a phone attests: address length, padded address, padded DG1
@@ -267,7 +271,7 @@ fn check_committed_inputs(
     }
 }
 
-/// Parameter commitment of an address proof, hashed with Poseidon2 as bind's is
+/// Parameter commitment of an address proof, hashed with Poseidon2
 pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as Field; 2 + (ADDRESS_COMMITTED_INPUTS_LEN + 30) / 31];
     params[0] = PROOF_TYPE_ADDRESS as Field;
@@ -282,7 +286,7 @@ pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) ->
     Poseidon2::hash(params, params.len())
 }
 
-/// Parameter commitment of an address proof for EVM verifiers, hashed with SHA-256 as bind's is
+/// Parameter commitment of an address proof for EVM verifiers, hashed with SHA-256
 pub fn calculate_param_commitment_sha2(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as u8; 3 + ADDRESS_COMMITTED_INPUTS_LEN];
     params[0] = PROOF_TYPE_ADDRESS;
