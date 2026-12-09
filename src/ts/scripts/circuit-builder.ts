@@ -440,6 +440,7 @@ const ADDRESS_CHIP_TEMPLATE = (
 // The address a passport or ID card chip signs in DG11, read from the chip that also proves
 // identity: DG11's hash is among the hashes eContent signs, and eContent is the one the private
 // nullifier commits to
+
 use commitment::nullify;
 use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
@@ -477,6 +478,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
             == salted_private_nullifier.value,
         "eContent is not the one the ID was checked with",
     );
+
     // Safety: the length only bounds the search for DG11's hash, and the bytes past it must be zero
     let e_content_size = unsafe { utils::unsafe_get_asn1_element_length(e_content) };
     check_dg11_in_e_content_${dg_hash_algorithm}(dg11, dg11_len, e_content, e_content_size);
@@ -603,6 +605,7 @@ ${
   address
     ? `// An address attested on Android through key attestation and Play Integrity: read from a
 // document (tier 2) or declared by the user (tier 3), tied to the ID that comm_in commits to
+
 `
     : ""
 }${
@@ -1770,6 +1773,7 @@ function generateAddressAttestedAndroidCircuit(
     false,
     true,
   )
+
   const intermediate_certificates_count = intermediate_signature_algorithms.length
   const intermediate_certificates = intermediate_signature_algorithms.map(
     ({ signature_algorithm, hash_algorithm, bit_size }) =>
@@ -1787,9 +1791,11 @@ function generateAddressAttestedAndroidCircuit(
     { name: "commitment", path: `${relativePath}lib/commitment/scoped-nullifier` },
     { name: "utils", path: `${relativePath}lib/utils` },
   ])
+
   const folderPath = `./src/noir/bin/address/attested/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates.join("/")}/${evm ? "evm" : "standard"}`
   const noirFilePath = `${folderPath}/src/main.nr`
   const nargoFilePath = `${folderPath}/Nargo.toml`
+
   ensureDirectoryExistence(noirFilePath)
   fs.writeFileSync(noirFilePath, noirFile)
   ensureDirectoryExistence(nargoFilePath)
@@ -1804,6 +1810,7 @@ function generateAddressChipCircuit(
   unconstrained: boolean = false,
 ) {
   const noirFile = ADDRESS_CHIP_TEMPLATE(dg_hash_algorithm, signature_size, evm, unconstrained)
+
   const name = `address_chip_dg_${dg_hash_algorithm}_sig_${signature_size}${evm ? "_evm" : ""}`
   const relativePath = "../../../../../../"
   const nargoFile = NARGO_TEMPLATE(name, [
@@ -1813,9 +1820,11 @@ function generateAddressChipCircuit(
     { name: "data_check_expiry", path: `${relativePath}lib/data-check/expiry` },
     { name: "utils", path: `${relativePath}lib/utils` },
   ])
+
   const folderPath = `./src/noir/bin/address/chip/dg_${dg_hash_algorithm}/sig_${signature_size}/${evm ? "evm" : "standard"}`
   const noirFilePath = `${folderPath}/src/main.nr`
   const nargoFilePath = `${folderPath}/Nargo.toml`
+
   ensureDirectoryExistence(noirFilePath)
   fs.writeFileSync(noirFilePath, noirFile)
   ensureDirectoryExistence(nargoFilePath)

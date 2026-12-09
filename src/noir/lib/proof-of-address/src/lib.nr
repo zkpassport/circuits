@@ -2,6 +2,7 @@
 // ID that the holder's other proofs come from. Each circuit checks the address's own source (a
 // chip, an Aadhaar QR code or a phone's attestation). This library checks the address's format and
 // builds what the proof commits to.
+
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
 
@@ -11,21 +12,27 @@ pub mod tests;
 /// Size of an address proof's committed inputs, the bytes its parameter commitment covers. Bind
 /// commits to the same size. The three sub-records below take at most 418 bytes.
 pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
+
 /// A canonical address is a version byte, then the address lines in UTF-8, joined by "\n".
 /// encodeAddress in @zkpassport/utils defines it, so every source gives the same bytes for one
 /// address. A new version byte marks a change to the line normalization.
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
 global LINE_FEED: u8 = 0x0a;
+
 pub global DG1_LEN: u32 = 95;
+
 /// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
 pub global LOCATION_LEN: u32 = 21;
+
 /// Size of the address statement that a phone attests: address length, padded address, padded DG1
 /// of the ID, location reading. getAddressStatementBytes in @zkpassport/utils builds the same bytes.
 pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + DG1_LEN + LOCATION_LEN;
+
 /// Keys and roots the evidence was checked against: root key leaf, environment, app id hash,
 /// integrity anchor, revocation root. A source fills only the ones it uses.
 pub global ANCHORS_LEN: u32 = 32 + 1 + 32 + 32 + 32;
+
 /// Method, holder link, anchors
 global CORE_LEN: u32 = 2 + 1 + ANCHORS_LEN;
 
@@ -48,12 +55,14 @@ impl AddressCore {
     fn to_bytes(self) -> [u8; CORE_LEN] {
         let method: [u8; 2] = utils::encode_integer_over_bytes(self.verification_method as u32);
         let mut bytes = [0 as u8; CORE_LEN];
+
         bytes[0] = method[0];
         bytes[1] = method[1];
         bytes[2] = self.holder_link;
         for i in 0..ANCHORS_LEN {
             bytes[3 + i] = self.anchors[i];
         }
+
         bytes
     }
 }
@@ -71,7 +80,9 @@ pub fn attested_anchors(
     for i in 0..32 {
         anchors[i] = root[i];
     }
+
     anchors[32] = environment;
+
     let mut offset = 33;
     let rest: [[u8; 32]; 3] =
         [app_id_hash.to_be_bytes(), integrity_anchor.to_be_bytes(), revocation_root.to_be_bytes()];
@@ -81,6 +92,7 @@ pub fn attested_anchors(
         }
         offset += 32;
     }
+
     anchors
 }
 
@@ -91,6 +103,7 @@ pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
     for i in 0..32 {
         anchors[i] = root[i];
     }
+
     anchors
 }
 
@@ -108,6 +121,7 @@ pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address
         (address_len >= 2) & (address_len <= CANONICAL_ADDRESS_MAX_LEN),
         "Address length out of range",
     );
+
     for i in 0..CANONICAL_ADDRESS_MAX_LEN {
         if i >= address_len {
             assert(address[i] == 0, "Address is not zero-padded");
@@ -171,18 +185,22 @@ pub fn address_statement_digest(
     let len_bytes: [u8; 2] = utils::encode_integer_over_bytes(address_len);
     statement[0] = len_bytes[0];
     statement[1] = len_bytes[1];
+
     let mut offset = 2;
     for i in 0..CANONICAL_ADDRESS_MAX_LEN {
         statement[offset + i] = address[i];
     }
+
     offset += CANONICAL_ADDRESS_MAX_LEN;
     for i in 0..DG1_LEN {
         statement[offset + i] = dg1[i];
     }
+
     offset += DG1_LEN;
     for i in 0..LOCATION_LEN {
         statement[offset + i] = location[i];
     }
+
     sha256::sha256_var(statement, ADDRESS_STATEMENT_LEN)
 }
 
@@ -210,12 +228,14 @@ unconstrained fn unsafe_format_committed_inputs(
 ) -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
     let mut out = [0 as u8; ADDRESS_COMMITTED_INPUTS_LEN];
     let mut offset = write_record(&mut out, 0, ADDRESS_CORE, core.to_bytes());
+
     if disclose {
         offset = write_record(&mut out, offset, ADDRESS_DISCLOSE, address);
     }
     if is_self_declared(core.verification_method) {
         let _ = write_record(&mut out, offset, ADDRESS_LOCATION, location);
     }
+
     out
 }
 
@@ -227,12 +247,14 @@ fn check_committed_inputs(
     location: [u8; LOCATION_LEN],
 ) {
     let mut offset = check_record(inputs, 0, ADDRESS_CORE, core.to_bytes());
+
     if disclose {
         offset = check_record(inputs, offset, ADDRESS_DISCLOSE, address);
     }
     if is_self_declared(core.verification_method) {
         offset = check_record(inputs, offset, ADDRESS_LOCATION, location);
     }
+
     for i in 0..ADDRESS_COMMITTED_INPUTS_LEN {
         if i >= offset {
             assert(inputs[i] == 0, "Committed inputs are not zero after the last sub-record");
@@ -244,12 +266,14 @@ fn check_committed_inputs(
 pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as Field; 2 + (ADDRESS_COMMITTED_INPUTS_LEN + 30) / 31];
     params[0] = PROOF_TYPE_ADDRESS as Field;
+
     let packed: [Field; (ADDRESS_COMMITTED_INPUTS_LEN + 30) / 31] =
         utils::pack_be_bytes_into_fields::<ADDRESS_COMMITTED_INPUTS_LEN, _, 31>(inputs);
     params[1] = packed.len() as Field;
     for i in 2..params.len() {
         params[i] = packed[i - 2];
     }
+
     Poseidon2::hash(params, params.len())
 }
 
@@ -260,9 +284,11 @@ pub fn calculate_param_commitment_sha2(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN
     let len_bytes: [u8; 2] = utils::encode_integer_over_bytes(ADDRESS_COMMITTED_INPUTS_LEN);
     params[1] = len_bytes[0];
     params[2] = len_bytes[1];
+
     for i in 0..ADDRESS_COMMITTED_INPUTS_LEN {
         params[3 + i] = inputs[i];
     }
+
     let hash = sha256::sha256_var(params, params.len());
     utils::pack_be_bytes_and_truncate_into_field::<32, 31>(hash)
 }
@@ -277,9 +303,11 @@ unconstrained fn write_record<let N: u32>(
     out[offset] = tag;
     out[offset + 1] = len[0];
     out[offset + 2] = len[1];
+
     for i in 0..N {
         out[offset + 3 + i] = value[i];
     }
+
     offset + 3 + N
 }
 
@@ -295,8 +323,10 @@ fn check_record<let N: u32>(
         (inputs[offset + 1] == len[0]) & (inputs[offset + 2] == len[1]),
         "Wrong sub-record length",
     );
+
     for i in 0..N {
         assert(inputs[offset + 3 + i] == value[i], "Sub-record does not match its value");
     }
+
     offset + 3 + N
 }

@@ -13,6 +13,7 @@ global ADDRESS_BYTES: [u8; 28] = [
     0x01, 0x35, 0x31, 0x31, 0x34, 0x37, 0x20, 0x4b, 0xc3, 0x96, 0x4c, 0x4e, 0x0a, 0x48, 0x45, 0x49,
     0x44, 0x45, 0x53, 0x54, 0x52, 0x41, 0x53, 0x53, 0x45, 0x20, 0x31, 0x37,
 ];
+
 // 50.93, 6.96, 3000 m, 1796206947
 global LOCATION: [u8; 21] = [
     0x01, 0x00, 0x4d, 0xb6, 0x88, 0x00, 0x0a, 0x9e, 0xc0, 0x00, 0x00, 0x0b, 0xb8, 0x00, 0x00, 0x00,
@@ -47,6 +48,7 @@ fn test_core_only_matches_utils() {
         address(),
         LOCATION,
     );
+
     assert_eq(
         calculate_param_commitment(inputs),
         0xf5db25d570d51a030696df715ea05c89c3093d62a5167ef20fbd1008c2ce3cd,
@@ -65,6 +67,7 @@ fn test_every_sub_record_matches_utils() {
         address(),
         LOCATION,
     );
+
     assert_eq(
         calculate_param_commitment(inputs),
         0x1136c116ac95c71495a4515c803cd803aca8649a169d62183542956b6b4c4db3,
@@ -73,6 +76,7 @@ fn test_every_sub_record_matches_utils() {
         calculate_param_commitment_sha2(inputs),
         0xb5655857ce379f673bec7119ff1a87e830f24d2c63e19cb3368cf92e562c40,
     );
+
     // All three sub-records take 418 bytes; the rest stays zero
     assert(inputs[417] != 0);
     for i in 418..ADDRESS_COMMITTED_INPUTS_LEN {
@@ -87,7 +91,9 @@ fn test_aadhaar_anchors_match_utils() {
         holder_link: HOLDER_LINK_SAME_DOCUMENT,
         anchors: aadhaar_anchors(0xabcdef),
     };
+
     let inputs = committed_inputs(core, true, address(), LOCATION);
+
     assert_eq(
         calculate_param_commitment(inputs),
         0x26693ea28a7d331cce7a5cade82bc308113065d0f03f2754051485bd07d08152,
@@ -109,6 +115,7 @@ fn test_statement_digests_match_utils() {
             0x39, 0xe3, 0xae, 0xff,
         ],
     );
+
     let self_declared = address_statement_digest(address(), 28, dg1(), LOCATION);
     assert_eq(
         self_declared,

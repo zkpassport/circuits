@@ -19,6 +19,7 @@ const pad = (bytes: Uint8Array | number[], length: number) => {
   out.set(bytes)
   return out
 }
+
 const be = (n: bigint, length: number) =>
   Uint8Array.from(Buffer.from(n.toString(16).padStart(length * 2, "0"), "hex"))
 
@@ -64,6 +65,7 @@ export function addressCommittedInputs(opts: {
 }): Uint8Array {
   const record = (tag: number, value: Uint8Array) =>
     new Uint8Array([tag, value.length >> 8, value.length & 0xff, ...value])
+
   const { anchors } = opts
   const core = new Uint8Array([
     opts.verificationMethod >> 8,
@@ -75,6 +77,7 @@ export function addressCommittedInputs(opts: {
     ...be(anchors.integrityAnchor ?? 0n, 32),
     ...be(anchors.revocationRoot ?? 0n, 32),
   ])
+
   const records = [
     record(ADDRESS_CORE, core),
     ...(opts.disclose ? [record(ADDRESS_DISCLOSE, pad(opts.address, ADDRESS_LENGTH))] : []),
@@ -82,12 +85,14 @@ export function addressCommittedInputs(opts: {
       ? [record(ADDRESS_LOCATION, pad(opts.location ?? [], 21))]
       : []),
   ]
+
   const out = new Uint8Array(COMMITTED_INPUTS_LENGTH)
   let offset = 0
   for (const r of records) {
     out.set(r, offset)
     offset += r.length
   }
+
   return out
 }
 

@@ -87,6 +87,7 @@ fn main(
         verify_environment(environment, auth_data),
         "Failed to verify environment: AAGUID mismatch",
     );
+
     let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
