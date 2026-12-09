@@ -11,9 +11,7 @@ use facematch::constants::{
     ADDRESS_CLIENT_DATA_MAX_LEN, APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_APPLE, AUTH_DATA_MAX_LEN,
     CREDENTIAL_TBS_MAX_LEN,
 };
-use proof_of_address::{
-    AddressCore, AddressRequest, attested_anchors, calculate_param_commitment, committed_inputs,
-};
+use proof_of_address::{AddressCore, attested_anchors, calculate_param_commitment, committed_inputs};
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
 // An address a device attested, through App Attest on iOS: read from a document (tier 2) or
@@ -98,9 +96,7 @@ fn main(
         salted_dg2_hash.value,
         address,
         address_len,
-        country,
         location,
-        request,
     );
 
     // Facematch-style disclosure circuits use no OPRF proof: a zero proof skips its verification

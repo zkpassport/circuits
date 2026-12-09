@@ -12,8 +12,7 @@ use facematch::constants::{
     CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
-    AddressCore, AddressRequest, attested_anchors, calculate_param_commitment_sha2,
-    committed_inputs,
+    AddressCore, attested_anchors, calculate_param_commitment_sha2, committed_inputs,
 };
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
@@ -99,9 +98,7 @@ fn main(
         salted_dg2_hash.value,
         address,
         address_len,
-        country,
         location,
-        request,
     );
 
     // Facematch-style disclosure circuits use no OPRF proof: a zero proof skips its verification

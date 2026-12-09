@@ -1,7 +1,7 @@
 use crate::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
 use proof_of_address::{
-    address_statement_digest, AddressRequest, check_address_country, check_canonical_address,
-    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT,
+    address_statement_digest, check_canonical_address, HOLDER_LINK_FACE_MATCH,
+    HOLDER_LINK_SAME_DOCUMENT,
 };
 use utils::{poseidon2_hash_packed, types::DG1Data};
 
@@ -29,8 +29,8 @@ pub struct AddressAttestation {
 /// data must already be bound to the device attestation.
 ///
 /// The attestation must name that ID's portrait (its normalized DG2 hash, as `comm_in` opens it),
-/// and its statement digest must cover this address, its country, that ID's DG1 and the location
-/// reading. A self-declared address carries a country and one reading; a document address neither.
+/// and its statement digest must cover this address, that ID's DG1 and the location reading. A
+/// self-declared address carries one reading; a document address carries none.
 pub fn check_address_attestation<let N: u32>(
     client_data: [u8; N],
     platform: u16,
@@ -38,9 +38,7 @@ pub fn check_address_attestation<let N: u32>(
     identity_dg2_hash: Field,
     address: [u8; 256],
     address_len: u32,
-    country: [u8; 3],
     location: [u8; 21],
-    request: AddressRequest,
 ) -> (u16, u8) {
     let attestation = parse_address_client_data(client_data);
     assert((attestation.tier == 2) | (attestation.tier == 3), "Not an attested address tier");
@@ -56,20 +54,17 @@ pub fn check_address_attestation<let N: u32>(
     );
 
     check_canonical_address(address, address_len);
-    // A self-declared address carries a country and one location reading; a document address
-    // carries neither
+    // A self-declared address carries one location reading; a document address carries none
     if attestation.tier == 2 {
-        assert(country == [0, 0, 0], "Only a self-declared address carries a country");
         assert(location == [0; 21], "Only a self-declared address carries a location reading");
     } else {
         assert(location[0] == 1, "A self-declared address needs a location reading");
     }
     assert(
-        address_statement_digest(address, address_len, country, identity_dg1, location)
+        address_statement_digest(address, address_len, identity_dg1, location)
             == attestation.statement_digest,
         "The address does not match its attestation",
     );
-    check_address_country(verification_method, request, country);
 
     let holder_link = if attestation.has_second_document {
         HOLDER_LINK_FACE_MATCH

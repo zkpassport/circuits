@@ -1377,8 +1377,7 @@ describe("subcircuits - RSA PKCS", () => {
       })
 
       test("a document address from the identity document, disclosed", async () => {
-        const request = { disclose: true }
-        const { anchors, inputs } = await addressInputs(platform, { tier: 2, request })
+        const { anchors, inputs } = await addressInputs(platform, { tier: 2, disclose: true })
         const proof = await circuit.prove(inputs, {
           witness: await circuit.solve(inputs),
           useCli: true,
@@ -1391,23 +1390,17 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_SAME_DOCUMENT,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: true,
           }),
         )
         expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
         expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
       }, 180000)
 
-      test("a self-declared address with country lists and a reading, evm", async () => {
-        const request = {
-          disclose: true,
-          countryInclusion: ["FRA", "DEU"],
-          countryExclusion: ["PRK", "IRN", "CUB"],
-        }
+      test("a self-declared address with a reading, evm", async () => {
         const { anchors, inputs } = await addressInputs(platform, {
           tier: 3,
-          request,
-          country: "DEU",
+          disclose: true,
           location: LOCATION,
         })
         const proof = await evmCircuit.prove(inputs, {
@@ -1422,7 +1415,7 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_SAME_DOCUMENT,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: true,
             location: LOCATION,
           }),
         )
@@ -1430,10 +1423,9 @@ describe("subcircuits - RSA PKCS", () => {
       }, 180000)
 
       test("an address from a second document, linked by a face match", async () => {
-        const request = { disclose: false }
         const { anchors, inputs } = await addressInputs(platform, {
           tier: 2,
-          request,
+          disclose: false,
           secondPortraitHash: sha256(new TextEncoder().encode("licence portrait")),
         })
         const proof = await circuit.prove(inputs, {
@@ -1448,7 +1440,7 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_FACE_MATCH,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: false,
           }),
         )
         expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -1457,43 +1449,29 @@ describe("subcircuits - RSA PKCS", () => {
       test.each([
         [
           "an attestation for another ID's portrait",
-          { tier: 2, request: { disclose: true }, identityDg2Hash: new Uint8Array(32).fill(1) },
+          { tier: 2, disclose: true, identityDg2Hash: new Uint8Array(32).fill(1) },
           "The address attestation is for another ID",
         ],
         [
           "an address other than the attested one",
           {
             tier: 2,
-            request: { disclose: true },
+            disclose: true,
             attestedAddress: canonicalAddress("1 OTHER STREET"),
           },
           "The address does not match its attestation",
         ],
         [
-          "a country on a document address",
-          { tier: 2, request: { disclose: true }, country: "DEU" },
-          "Only a self-declared address carries a country",
-        ],
-        [
-          "a country list on a document address",
-          { tier: 2, request: { disclose: true, countryInclusion: ["DEU"] } },
-          "Address country lists need a self-declared address",
-        ],
-        [
           "a self-declared address without a reading",
-          { tier: 3, request: { disclose: true }, country: "DEU" },
+          { tier: 3, disclose: true },
           "A self-declared address needs a location reading",
         ],
         [
           "a reading on a document address",
-          { tier: 2, request: { disclose: true }, location: LOCATION },
+          { tier: 2, disclose: true, location: LOCATION },
           "Only a self-declared address carries a location reading",
         ],
-        [
-          "an attested-ID tier",
-          { tier: 1, request: { disclose: true } },
-          "Not an attested address tier",
-        ],
+        ["an attested-ID tier", { tier: 1, disclose: true }, "Not an attested address tier"],
       ] as [string, AddressCase, string][])("refuses %s", async (_, opts, message) => {
         const { inputs } = await addressInputs(platform, opts)
         await expect(circuit.solve(inputs)).rejects.toThrow(message)
