@@ -1,23 +1,19 @@
-use exclusion_check_country::{
-    constrain_closest_index, unsafe_get_closest_index, validate_country_list,
-};
-use inclusion_check_country::{check_country_list_padding, unsafe_get_index};
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
 
 pub mod tests;
 
-/// The committed inputs' fixed size: tag-length-value sub-records, then zeros
-pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 2048;
+/// The committed inputs' fixed size, the same as bind's: tag-length-value sub-records, then zeros.
+/// The three sub-records take at most 418 bytes. The rest is room for later ones.
+pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
 /// A canonical address: its version byte, then UTF-8 text
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
 pub global DG1_LEN: u32 = 95;
 /// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
 pub global LOCATION_LEN: u32 = 21;
-/// What the device attests: address length, padded address, country, padded DG1, location
-pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + 3 + DG1_LEN + LOCATION_LEN;
-pub global COUNTRY_LIST_LEN: u32 = 200;
+/// What the device attests: address length, padded address, padded DG1, location
+pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + DG1_LEN + LOCATION_LEN;
 /// Root key leaf, environment, app id hash, integrity anchor, revocation root
 pub global ANCHORS_LEN: u32 = 32 + 1 + 32 + 32 + 32;
 /// Method, holder link, anchors
@@ -25,9 +21,7 @@ global CORE_LEN: u32 = 2 + 1 + ANCHORS_LEN;
 
 pub global ADDRESS_CORE: u8 = 1;
 pub global ADDRESS_DISCLOSE: u8 = 2;
-pub global ADDRESS_COUNTRY_INCLUSION: u8 = 3;
-pub global ADDRESS_COUNTRY_EXCLUSION: u8 = 4;
-pub global ADDRESS_LOCATION: u8 = 5;
+pub global ADDRESS_LOCATION: u8 = 3;
 
 pub global HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
 pub global HOLDER_LINK_FACE_MATCH: u8 = 2;
@@ -52,15 +46,6 @@ impl AddressCore {
         }
         bytes
     }
-}
-
-/// What the request asks of the address. A country list is all zeros when not asked for.
-pub struct AddressRequest {
-    pub disclose: bool,
-    pub include_countries: bool,
-    pub country_inclusion: [u8; COUNTRY_LIST_LEN * 3],
-    pub exclude_countries: bool,
-    pub country_exclusion: [u8; COUNTRY_LIST_LEN * 3],
 }
 
 /// The anchors of a device-attested address, as a face match commits them
@@ -99,8 +84,8 @@ pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
     anchors
 }
 
-/// Whether a verification method is a self-declared address (300-399). Only such an address
-/// carries a country, and it always carries one location reading.
+/// Whether a verification method is a self-declared address (300-399), the only kind that carries
+/// a location reading
 fn is_self_declared(verification_method: u16) -> bool {
     (verification_method >= 300) & (verification_method < 400)
 }
@@ -123,7 +108,6 @@ pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address
 pub fn address_statement_digest(
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     address_len: u32,
-    country: [u8; 3],
     dg1: [u8; DG1_LEN],
     location: [u8; LOCATION_LEN],
 ) -> [u8; 32] {
@@ -136,10 +120,6 @@ pub fn address_statement_digest(
         statement[offset + i] = address[i];
     }
     offset += CANONICAL_ADDRESS_MAX_LEN;
-    for i in 0..3 {
-        statement[offset + i] = country[i];
-    }
-    offset += 3;
     for i in 0..DG1_LEN {
         statement[offset + i] = dg1[i];
     }
@@ -150,96 +130,32 @@ pub fn address_statement_digest(
     sha256::sha256_var(statement, ADDRESS_STATEMENT_LEN)
 }
 
-/// Checks the address country against the requested lists. Only a self-declared address (method
-/// 300-399) carries a country, so a request with a list fails at any other tier, as it does for
-/// an empty country.
-pub fn check_address_country(verification_method: u16, request: AddressRequest, country: [u8; 3]) {
-    if request.include_countries | request.exclude_countries {
-        assert(
-            is_self_declared(verification_method),
-            "Address country lists need a self-declared address",
-        );
-        assert(country != [0, 0, 0], "Address country is empty");
-    }
-    if request.include_countries {
-        let mut list = [[0 as u8; 3].as_str_unchecked(); COUNTRY_LIST_LEN];
-        for i in 0..COUNTRY_LIST_LEN {
-            list[i] = [
-                request.country_inclusion[3 * i],
-                request.country_inclusion[3 * i + 1],
-                request.country_inclusion[3 * i + 2],
-            ]
-                .as_str_unchecked();
-        }
-        check_country_list_padding(list);
-        // Safety: the index is checked against the list below
-        let index = unsafe { unsafe_get_index(list, country) };
-        assert(index != -1, "Address country not in the inclusion list");
-        assert_eq(
-            list[index as u32].as_bytes(),
-            country,
-            "Address country not in the inclusion list",
-        );
-    }
-    if request.exclude_countries {
-        let mut list = [0 as u32; COUNTRY_LIST_LEN];
-        for i in 0..COUNTRY_LIST_LEN {
-            list[i] = country_sum([
-                request.country_exclusion[3 * i],
-                request.country_exclusion[3 * i + 1],
-                request.country_exclusion[3 * i + 2],
-            ]);
-        }
-        validate_country_list(list);
-        let value = country_sum(country);
-        // Safety: the index is constrained against the sorted list
-        let closest = unsafe { unsafe_get_closest_index(list, value) };
-        constrain_closest_index(list, value, closest);
-    }
-}
-
-/// The committed inputs: the core, then each requested sub-record and, for a self-declared address,
-/// its location reading, in tag order, then zeros. The
-/// same bytes as the utils package's formatAddressCommittedInputs. Built unconstrained, then
-/// checked by reading, which costs far fewer gates than writing at request-dependent offsets.
+/// The committed inputs: the core, then the address if disclosed and, for a self-declared address,
+/// its location reading, in tag order, then zeros. The same bytes as the utils package's
+/// formatAddressCommittedInputs. Built unconstrained, then checked by reading, which costs fewer
+/// gates than writing at offsets that depend on the request.
 pub fn committed_inputs(
     core: AddressCore,
-    request: AddressRequest,
+    disclose: bool,
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     location: [u8; LOCATION_LEN],
 ) -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
-    // Safety: every byte is checked against the core, the request and the values below
-    let inputs = unsafe { unsafe_format_committed_inputs(core, request, address, location) };
-    check_committed_inputs(inputs, core, request, address, location);
+    // Safety: every byte is checked against the core, the disclose flag and the values below
+    let inputs = unsafe { unsafe_format_committed_inputs(core, disclose, address, location) };
+    check_committed_inputs(inputs, core, disclose, address, location);
     inputs
 }
 
 unconstrained fn unsafe_format_committed_inputs(
     core: AddressCore,
-    request: AddressRequest,
+    disclose: bool,
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     location: [u8; LOCATION_LEN],
 ) -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
     let mut out = [0 as u8; ADDRESS_COMMITTED_INPUTS_LEN];
     let mut offset = write_record(&mut out, 0, ADDRESS_CORE, core.to_bytes());
-    if request.disclose {
+    if disclose {
         offset = write_record(&mut out, offset, ADDRESS_DISCLOSE, address);
-    }
-    if request.include_countries {
-        offset = write_record(
-            &mut out,
-            offset,
-            ADDRESS_COUNTRY_INCLUSION,
-            request.country_inclusion,
-        );
-    }
-    if request.exclude_countries {
-        offset = write_record(
-            &mut out,
-            offset,
-            ADDRESS_COUNTRY_EXCLUSION,
-            request.country_exclusion,
-        );
     }
     if is_self_declared(core.verification_method) {
         let _ = write_record(&mut out, offset, ADDRESS_LOCATION, location);
@@ -250,29 +166,13 @@ unconstrained fn unsafe_format_committed_inputs(
 fn check_committed_inputs(
     inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN],
     core: AddressCore,
-    request: AddressRequest,
+    disclose: bool,
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     location: [u8; LOCATION_LEN],
 ) {
     let mut offset = check_record(inputs, 0, ADDRESS_CORE, core.to_bytes());
-    if request.disclose {
+    if disclose {
         offset = check_record(inputs, offset, ADDRESS_DISCLOSE, address);
-    }
-    if request.include_countries {
-        offset = check_record(
-            inputs,
-            offset,
-            ADDRESS_COUNTRY_INCLUSION,
-            request.country_inclusion,
-        );
-    }
-    if request.exclude_countries {
-        offset = check_record(
-            inputs,
-            offset,
-            ADDRESS_COUNTRY_EXCLUSION,
-            request.country_exclusion,
-        );
     }
     if is_self_declared(core.verification_method) {
         offset = check_record(inputs, offset, ADDRESS_LOCATION, location);
@@ -343,8 +243,4 @@ fn check_record<let N: u32>(
         assert(inputs[offset + 3 + i] == value[i], "Sub-record does not match its value");
     }
     offset + 3 + N
-}
-
-fn country_sum(code: [u8; 3]) -> u32 {
-    code[0] as u32 * 0x10000 + code[1] as u32 * 0x100 + code[2] as u32
 }
