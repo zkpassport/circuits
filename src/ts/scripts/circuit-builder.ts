@@ -1668,6 +1668,7 @@ function generateAddressAttestedAndroidCircuit(
     false,
     true,
   )
+
   const intermediate_certificates_count = intermediate_signature_algorithms.length
   const intermediate_certificates = intermediate_signature_algorithms.map(
     ({ signature_algorithm, hash_algorithm, bit_size }) =>
@@ -1685,9 +1686,11 @@ function generateAddressAttestedAndroidCircuit(
     { name: "commitment", path: `${relativePath}lib/commitment/scoped-nullifier` },
     { name: "utils", path: `${relativePath}lib/utils` },
   ])
+
   const folderPath = `./src/noir/bin/address/attested/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates.join("/")}/${evm ? "evm" : "standard"}`
   const noirFilePath = `${folderPath}/src/main.nr`
   const nargoFilePath = `${folderPath}/Nargo.toml`
+
   ensureDirectoryExistence(noirFilePath)
   fs.writeFileSync(noirFilePath, noirFile)
   ensureDirectoryExistence(nargoFilePath)

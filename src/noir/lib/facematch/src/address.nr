@@ -54,12 +54,14 @@ pub fn check_address_attestation<let N: u32>(
     );
 
     check_canonical_address(address, address_len);
+
     // A self-declared address carries one location reading; a document address carries none
     if attestation.tier == 2 {
         assert(location == [0; 21], "Only a self-declared address carries a location reading");
     } else {
         assert(location[0] == 1, "A self-declared address needs a location reading");
     }
+
     assert(
         address_statement_digest(address, address_len, identity_dg1, location)
             == attestation.statement_digest,
@@ -71,6 +73,7 @@ pub fn check_address_attestation<let N: u32>(
     } else {
         HOLDER_LINK_SAME_DOCUMENT
     };
+
     (verification_method, holder_link)
 }
 
