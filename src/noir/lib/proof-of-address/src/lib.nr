@@ -36,13 +36,16 @@ pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + DG1_LEN 
 /// integrity anchor, revocation root. A source fills only the ones it uses.
 pub global ANCHORS_LEN: u32 = 32 + 1 + 32 + 32 + 32;
 
-/// Method, holder link, anchors
+/// Size of the core sub-record: a 2-byte verification method, a 1-byte holder link and the anchors
 global CORE_LEN: u32 = 2 + 1 + ANCHORS_LEN;
 
+/// Tag of each sub-record in the committed inputs, one byte
 pub global ADDRESS_CORE: u8 = 1;
 pub global ADDRESS_DISCLOSE: u8 = 2;
 pub global ADDRESS_LOCATION: u8 = 3;
 
+/// How the address is tied to the ID's holder, a one-byte value: the ID itself supplied the
+/// address, or a second document did and a face match linked it to the ID
 pub global HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
 pub global HOLDER_LINK_FACE_MATCH: u8 = 2;
 
