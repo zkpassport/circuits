@@ -436,7 +436,7 @@ use commitment::nullify;
 use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
-    AddressCore, AddressRequest, check_address_country, check_canonical_address,
+    AddressCore, check_canonical_address,
     chip::{check_dg11_in_e_content_${dg_hash_algorithm}, DG11_MAX_LEN, dg11_address},
     ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs, HOLDER_LINK_SAME_DOCUMENT,
 };
@@ -455,7 +455,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -475,7 +475,6 @@ ${unconstrained ? "unconstrained " : ""}fn main(
 
     let (address, address_len) = dg11_address(dg11, dg11_len);
     check_canonical_address(address, address_len);
-    check_address_country(VERIFICATION_METHOD_ICAO_CHIP, request, [0, 0, 0]);
 
     // The address proof carries no nullifier, as another proof in the bundle does: the private
     // nullifier is handed on as its salted hash only
@@ -509,7 +508,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         anchors: [0; 129],
     };
     let param_commitment = ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(
-        committed_inputs(core, request, address, [0; 21]),
+        committed_inputs(core, disclose, address, [0; 21]),
     );
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)

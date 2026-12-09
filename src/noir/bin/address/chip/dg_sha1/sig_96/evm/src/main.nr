@@ -7,9 +7,7 @@ use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
     AddressCore,
-    AddressRequest,
     calculate_param_commitment_sha2,
-    check_address_country,
     check_canonical_address,
     chip::{check_dg11_in_e_content_sha1, dg11_address, DG11_MAX_LEN},
     committed_inputs,
@@ -30,7 +28,7 @@ fn main(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -50,7 +48,6 @@ fn main(
 
     let (address, address_len) = dg11_address(dg11, dg11_len);
     check_canonical_address(address, address_len);
-    check_address_country(VERIFICATION_METHOD_ICAO_CHIP, request, [0, 0, 0]);
 
     // The address proof carries no nullifier, as another proof in the bundle does: the private
     // nullifier is handed on as its salted hash only
@@ -84,7 +81,7 @@ fn main(
         anchors: [0; 129],
     };
     let param_commitment =
-        calculate_param_commitment_sha2(committed_inputs(core, request, address, [0; 21]));
+        calculate_param_commitment_sha2(committed_inputs(core, disclose, address, [0; 21]));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }

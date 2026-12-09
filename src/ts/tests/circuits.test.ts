@@ -4238,7 +4238,7 @@ describe("address chip", () => {
     ])
 
   async function chipInputs(
-    request: AddressRequest,
+    disclose: boolean,
     opts: { dg11?: Uint8Array; eContentDg11?: Uint8Array; signedSignature?: Uint8Array } = {},
   ) {
     const dg11 = opts.dg11 ?? dg11Of("HEIDESTRASSE 17<51147 KÖLN")
@@ -4284,7 +4284,7 @@ describe("address chip", () => {
       sod_signature: Array.from(SOD_SIGNATURE),
       dg11: pad(dg11, 1024),
       dg11_len: dg11.length,
-      request: addressRequestInput(request),
+      disclose,
       nullifier_secret: "0x0",
       service_scope: "0x0",
       service_subscope: "0x0",
@@ -4305,8 +4305,7 @@ describe("address chip", () => {
   })
 
   test("proves the address DG11 signs, disclosed, with no nullifier", async () => {
-    const request = { disclose: true }
-    const inputs = await chipInputs(request)
+    const inputs = await chipInputs(true)
     const proof = await circuit.prove(inputs as any, {
       witness: await circuit.solve(inputs as any),
       useCli: true,
@@ -4319,7 +4318,7 @@ describe("address chip", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: NO_ANCHORS,
         address: canonicalAddress("HEIDESTRASSE 17\n51147 KÖLN"),
-        request,
+        disclose: true,
       }),
     )
     expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -4329,8 +4328,7 @@ describe("address chip", () => {
   }, 180000)
 
   test("commits the address without disclosing it, evm", async () => {
-    const request = { disclose: false }
-    const inputs = await chipInputs(request, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
+    const inputs = await chipInputs(false, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
     const proof = await evmCircuit.prove(inputs as any, {
       witness: await evmCircuit.solve(inputs as any),
       useCli: true,
@@ -4343,7 +4341,7 @@ describe("address chip", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: NO_ANCHORS,
         address: canonicalAddress("HEIDESTRASSE 17\n51147 KOELN"),
-        request,
+        disclose: false,
       }),
     )
     expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -4352,26 +4350,18 @@ describe("address chip", () => {
   test.each([
     [
       "a DG11 other than the one eContent signs",
-      { disclose: true },
       { eContentDg11: dg11Of("ANOTHER STREET 1<10115 BERLIN") },
       "Hash of DG11 not found in eContent",
     ],
     [
       "eContent from a signature the ID wasn't checked with",
-      { disclose: true },
       { signedSignature: new Uint8Array(256).fill(9) },
       "eContent is not the one the ID was checked with",
     ],
-    [
-      "a country list, which a chip address has no country for",
-      { disclose: true, countryInclusion: ["DEU"] },
-      {},
-      "Address country lists need a self-declared address",
-    ],
-  ] as [string, AddressRequest, Parameters<typeof chipInputs>[1], string][])(
+  ] as [string, Parameters<typeof chipInputs>[1], string][])(
     "refuses %s",
-    async (_, request, opts, message) => {
-      const inputs = await chipInputs(request, opts)
+    async (_, opts, message) => {
+      const inputs = await chipInputs(true, opts)
       await expect(circuit.solve(inputs as any)).rejects.toThrow(message)
     },
     60000,
