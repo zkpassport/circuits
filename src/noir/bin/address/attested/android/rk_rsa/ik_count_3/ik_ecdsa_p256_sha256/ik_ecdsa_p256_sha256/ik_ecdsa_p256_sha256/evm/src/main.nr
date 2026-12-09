@@ -1,6 +1,7 @@
 // This is an auto-generated file, to change the code please edit: src/ts/scripts/circuit-builder.ts
 // An address attested on Android through key attestation and Play Integrity: read from a
 // document (tier 2) or declared by the user (tier 3), tied to the ID that comm_in commits to
+
 use commitment::nullify;
 use data_check_expiry::check_expiry_from_date;
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
