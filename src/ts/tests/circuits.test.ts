@@ -94,9 +94,7 @@ import {
   addressCommittedInputs,
   addressEvmParamCommitment,
   addressParamCommitment,
-  addressRequestInput,
   addressStatementDigest,
-  type AddressRequest,
   canonicalAddress,
 } from "./proof-of-address"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
@@ -1282,8 +1280,7 @@ describe("subcircuits - RSA PKCS", () => {
     type Platform = "ios" | "android"
     type AddressCase = {
       tier: number
-      request: AddressRequest
-      country?: string
+      disclose: boolean
       location?: Uint8Array
       attestedAddress?: Uint8Array
       identityDg2Hash?: Uint8Array
@@ -1313,7 +1310,6 @@ describe("subcircuits - RSA PKCS", () => {
         tier: opts.tier,
         statementDigest: addressStatementDigest({
           address: opts.attestedAddress ?? ADDRESS,
-          country: opts.country,
           dg1: dataGroup(1).value,
           location: opts.location,
         }),
@@ -1357,9 +1353,8 @@ describe("subcircuits - RSA PKCS", () => {
           ...attestation.inputs,
           address: pad(ADDRESS, 256),
           address_len: ADDRESS.length,
-          country: pad(new TextEncoder().encode(opts.country ?? ""), 3),
           location: pad(opts.location ?? new Uint8Array(), 21),
-          request: addressRequestInput(opts.request),
+          disclose: opts.disclose,
         },
       }
     }

@@ -45,13 +45,11 @@ fn main(
     // The canonical address: its version byte, then UTF-8 text, zero-padded
     address: [u8; 256],
     address_len: u32,
-    // Zeros unless the address is self-declared
-    country: [u8; 3],
     // @committed
     // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -140,7 +138,7 @@ fn main(
         ),
     };
     let param_commitment =
-        calculate_param_commitment(committed_inputs(core, request, address, location));
+        calculate_param_commitment(committed_inputs(core, disclose, address, location));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }
