@@ -2,6 +2,7 @@
 // The address a passport or ID card chip signs in DG11, read from the chip that also proves
 // identity: DG11's hash is among the hashes eContent signs, and eContent is the one the private
 // nullifier commits to
+
 use commitment::nullify;
 use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
@@ -42,6 +43,7 @@ fn main(
             == salted_private_nullifier.value,
         "eContent is not the one the ID was checked with",
     );
+
     // Safety: the length only bounds the search for DG11's hash, and the bytes past it must be zero
     let e_content_size = unsafe { utils::unsafe_get_asn1_element_length(e_content) };
     check_dg11_in_e_content_sha256(dg11, dg11_len, e_content, e_content_size);

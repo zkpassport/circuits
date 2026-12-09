@@ -3,13 +3,17 @@ use utils::{check_zero_padding, find_subarray_index, types::EContentData};
 
 /// The largest DG11 an address proof reads
 pub global DG11_MAX_LEN: u32 = 1024;
+
 // ICAO 9303 lists 15 elements for DG11, its tag list included
 global DG11_MAX_ELEMENTS: u32 = 24;
+
 global DG11_TAG: u32 = 0x6b;
 global DG11_ADDRESS_TAG: u32 = 0x5f42;
+
 // ICAO 9303 separates an address's lines with "<"
 global LINE_SEPARATOR: u8 = 0x3c;
 global LINE_FEED: u8 = 0x0a;
+
 // A tag, length and long-form length read near the end of DG11 stay inside this
 global READ_MARGIN: u32 = 5;
 
@@ -104,6 +108,7 @@ pub fn dg11_address(
     dg11_len: u32,
 ) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
     assert(dg11_len <= DG11_MAX_LEN, "DG11 is too long");
+
     let mut bytes = [0 as u8; DG11_MAX_LEN + READ_MARGIN];
     for i in 0..DG11_MAX_LEN {
         bytes[i] = dg11[i];
@@ -161,6 +166,7 @@ fn read_tlv(bytes: [u8; DG11_MAX_LEN + READ_MARGIN], offset: u32) -> Tlv {
     } else {
         assert(length_byte < 0x80, "Unsupported DG11 length");
     }
+
     Tlv { tag, value_start, value_end: value_start + length }
 }
 
@@ -171,6 +177,7 @@ fn lines_to_canonical_address(
 ) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
     // Each line feed replaces at least one separator, so the text is never longer than the element
     assert(len < CANONICAL_ADDRESS_MAX_LEN, "DG11 address is too long");
+
     // Writes always happen, to the slot past the address when a byte is dropped: a write inside a
     // branch would merge the whole array at every step
     let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
@@ -183,12 +190,14 @@ fn lines_to_canonical_address(
         let is_separator = byte == LINE_SEPARATOR;
         let kept = in_address & !is_separator;
         let fed = kept & separated & (address_len > 1);
+
         buffer[if fed {
             address_len
         } else {
             CANONICAL_ADDRESS_MAX_LEN
         }] = LINE_FEED;
         address_len += fed as u32;
+
         buffer[if kept {
             address_len
         } else {
@@ -197,10 +206,12 @@ fn lines_to_canonical_address(
         address_len += kept as u32;
         separated = if in_address { is_separator } else { separated };
     }
+
     let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
     for i in 0..CANONICAL_ADDRESS_MAX_LEN {
         address[i] = buffer[i];
     }
+
     (address, address_len)
 }
 
@@ -214,6 +225,7 @@ mod tests {
         let value = address.as_bytes();
         let mut bytes = [0 as u8; DG11_MAX_LEN];
         let body_len = 4 + 3 + name.len() + 3 + N + (if N >= 128 { 1 } else { 0 });
+
         bytes[0] = 0x6b;
         let mut i = 1;
         if body_len >= 128 {
@@ -224,11 +236,13 @@ mod tests {
             bytes[1] = body_len as u8;
             i = 2;
         }
+
         let tag_list = [0x5c, 0x02, 0x5f, 0x42];
         for j in 0..4 {
             bytes[i + j] = tag_list[j];
         }
         i += 4;
+
         bytes[i] = 0x5f;
         bytes[i + 1] = 0x0e;
         bytes[i + 2] = name.len() as u8;
@@ -237,6 +251,7 @@ mod tests {
             bytes[i + j] = name[j];
         }
         i += name.len();
+
         bytes[i] = 0x5f;
         bytes[i + 1] = 0x42;
         if N >= 128 {
@@ -250,12 +265,14 @@ mod tests {
         for j in 0..N {
             bytes[i + j] = value[j];
         }
+
         (bytes, i + N)
     }
 
     fn expect<let N: u32>(dg11: ([u8; DG11_MAX_LEN], u32), text: str<N>) {
         let (address, address_len) = dg11_address(dg11.0, dg11.1);
         let expected = text.as_bytes();
+
         assert_eq(address_len, N + 1);
         assert_eq(address[0], 1);
         for i in 0..N {
@@ -294,6 +311,7 @@ mod tests {
     fn test_reads_long_form_lengths() {
         let value = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA<51147 KOELN";
         let (address, address_len) = dg11_address(dg11(value).0, dg11(value).1);
+
         // One separator becomes one line feed, so the text is as long as the element
         assert_eq(address_len, 1 + value.as_bytes().len());
         assert_eq(address[1 + 150], 0x0a);
@@ -306,6 +324,7 @@ mod tests {
         for i in 0..9 {
             bytes[i] = content[i];
         }
+
         let _ = dg11_address(bytes, 9);
     }
 
@@ -330,6 +349,7 @@ mod tests {
         for i in 0..11 {
             bytes[i] = content[i];
         }
+
         let _ = dg11_address(bytes, 11);
     }
 }

@@ -4196,13 +4196,16 @@ describe("aadhaar", () => {
 describe("address chip", () => {
   const CIRCUIT = "address_chip_dg_sha256_sig_256"
   const SALTS = INTEGRITY_TO_DISCLOSURE_SALTS
+
   const DG1 = Binary.fromHex("615B5F1F58").concat(Binary.from(MRZ_DE_JOHNNY)).toUInt8Array()
   const EXPIRY = "300101"
   const DG2_HASH_NORMALIZED = 12345n
   const DG2_HASH_TYPE = 3n
   const SOD_SIGNATURE = Uint8Array.from({ length: 256 }, (_, i) => (i * 13 + 7) % 256)
+
   const NO_ANCHORS = { rootKeyLeaf: 0n, environment: 0, appIdHash: 0n }
   const HOLDER_LINK_SAME_DOCUMENT = 1
+
   const SHA256_OID = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]
 
   const der = (tag: number, body: number[] | Uint8Array): number[] => {
@@ -4215,7 +4218,9 @@ describe("address chip", () => {
     const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
     return [...tagBytes, ...length, ...body]
   }
+
   const text = (value: string) => Array.from(new TextEncoder().encode(value))
+
   const pad = (bytes: number[] | Uint8Array, length: number) => {
     const out = new Uint8Array(length)
     out.set(bytes)
@@ -4251,6 +4256,7 @@ describe("address chip", () => {
     const dg11 = opts.dg11 ?? dg11Of("HEIDESTRASSE 17<51147 KÖLN")
     const eContent = pad(eContentFor(sha256(opts.eContentDg11 ?? dg11)), 700)
     const dg1 = pad(DG1, 95)
+
     // The signature the ID's integrity check committed, which may differ from the one given here
     const privateNullifier = (
       await calculatePrivateNullifier(
@@ -4259,6 +4265,7 @@ describe("address chip", () => {
         Binary.from(opts.signedSignature ?? SOD_SIGNATURE),
       )
     ).toBigInt()
+
     const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
       SALTS,
       Binary.from(dg1),
@@ -4267,6 +4274,7 @@ describe("address chip", () => {
       Number(DG2_HASH_TYPE),
       privateNullifier,
     )
+
     return {
       comm_in: commIn.toHex(),
       current_date: nowTimestamp,
