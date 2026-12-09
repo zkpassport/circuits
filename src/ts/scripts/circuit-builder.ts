@@ -617,7 +617,7 @@ use facematch::{
 use facematch::constants::{
     APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "ADDRESS_CLIENT_DATA_MAX_LEN" : "CLIENT_DATA_MAX_LEN"}, CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
 };
-${address ? `use proof_of_address::{AddressCore, AddressRequest, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
+${address ? `use proof_of_address::{AddressCore, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};
@@ -706,13 +706,11 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // The canonical address: its version byte, then UTF-8 text, zero-padded
     address: [u8; 256],
     address_len: u32,
-    // Zeros unless the address is self-declared
-    country: [u8; 3],
     // @committed
     // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
-    request: AddressRequest,`
+    disclose: bool,`
           : `// @committed
     // facematch_mode is commitment to (via parameter commitment) and can be verified outside the circuit
     facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)`
@@ -877,9 +875,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         salted_dg2_hash.value,
         address,
         address_len,
-        country,
         location,
-        request,
     );`
           : `// Verify the facematch mode in client_data matches the expected facematch mode
     assert(
@@ -969,7 +965,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         anchors: attested_anchors(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, revocation_root),
     };
     let param_commitment =
-        ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(committed_inputs(core, request, address, location));`
+        ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(committed_inputs(core, disclose, address, location));`
         : `let param_commitment =
         ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);`
     }

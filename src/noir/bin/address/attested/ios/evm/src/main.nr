@@ -12,8 +12,7 @@ use facematch::constants::{
     CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
-    AddressCore, AddressRequest, attested_anchors, calculate_param_commitment_sha2,
-    committed_inputs,
+    AddressCore, attested_anchors, calculate_param_commitment_sha2, committed_inputs,
 };
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
@@ -46,13 +45,11 @@ fn main(
     // The canonical address: its version byte, then UTF-8 text, zero-padded
     address: [u8; 256],
     address_len: u32,
-    // Zeros unless the address is self-declared
-    country: [u8; 3],
     // @committed
     // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -101,9 +98,7 @@ fn main(
         salted_dg2_hash.value,
         address,
         address_len,
-        country,
         location,
-        request,
     );
 
     // Facematch-style disclosure circuits use no OPRF proof: a zero proof skips its verification
@@ -141,7 +136,7 @@ fn main(
         ),
     };
     let param_commitment =
-        calculate_param_commitment_sha2(committed_inputs(core, request, address, location));
+        calculate_param_commitment_sha2(committed_inputs(core, disclose, address, location));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }

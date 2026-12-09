@@ -26,9 +26,7 @@ use facematch::constants::{
     ADDRESS_CLIENT_DATA_MAX_LEN, APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE,
     CREDENTIAL_TBS_MAX_LEN,
 };
-use proof_of_address::{
-    AddressCore, AddressRequest, attested_anchors, calculate_param_commitment, committed_inputs,
-};
+use proof_of_address::{AddressCore, attested_anchors, calculate_param_commitment, committed_inputs};
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{
@@ -83,13 +81,11 @@ fn main(
     // The canonical address: its version byte, then UTF-8 text, zero-padded
     address: [u8; 256],
     address_len: u32,
-    // Zeros unless the address is self-declared
-    country: [u8; 3],
     // @committed
     // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     // The bytes of the JSON integrity token from Play Integrity API
     integrity_token: [u8; INTEGRITY_TOKEN_MAX_LENGTH],
     // The signature over the integrity token (ECDSA P-256 with SHA-256)
@@ -183,9 +179,7 @@ fn main(
         salted_dg2_hash.value,
         address,
         address_len,
-        country,
         location,
-        request,
     );
 
     // Verify the integrity token
@@ -261,7 +255,7 @@ fn main(
         ),
     };
     let param_commitment =
-        calculate_param_commitment(committed_inputs(core, request, address, location));
+        calculate_param_commitment(committed_inputs(core, disclose, address, location));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }
