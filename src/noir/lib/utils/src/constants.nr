@@ -106,7 +106,7 @@ pub global PROOF_TYPE_SANCTIONS_EXCLUSION: u8 = 9;
 pub global PROOF_TYPE_FACEMATCH: u8 = 10;
 // A Tier 2 base proof's device attestation, with the same parameters as a face match
 pub global PROOF_TYPE_ATTESTED_ID: u8 = 11;
-// A residential address: its evidence checked, then disclosed or tested against country lists
+// A residential address: its evidence checked, then disclosed or committed
 pub global PROOF_TYPE_ADDRESS: u8 = 12;
 
 // DG1 length
