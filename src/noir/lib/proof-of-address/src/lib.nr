@@ -18,9 +18,13 @@ pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
 
+/// Size of DG1, the machine-readable zone of the holder's ID, zero-padded as every circuit takes it
 pub global DG1_LEN: u32 = 95;
 
-/// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
+/// Size of a location reading, the phone's position when the user approves a request for an
+/// address they typed: a present flag (1 byte), latitude and longitude in 1e-5 degrees (4 bytes
+/// each, signed), accuracy in metres (4 bytes) and Unix time in seconds (8 bytes). An address from
+/// a document has 21 zero bytes in its place.
 pub global LOCATION_LEN: u32 = 21;
 
 /// Size of the address statement that a phone attests: address length, padded address, padded DG1
