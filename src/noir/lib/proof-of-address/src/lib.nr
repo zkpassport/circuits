@@ -1,21 +1,29 @@
+// Code shared by the address circuits. A proof of address shows a residential address, tied to the
+// ID that the holder's other proofs come from. Each circuit checks the address's own source (a
+// chip, an Aadhaar QR code or a phone's attestation). This library checks the address's format and
+// builds what the proof commits to.
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
 
 pub mod chip;
 pub mod tests;
 
-/// The committed inputs' fixed size, the same as bind's: tag-length-value sub-records, then zeros.
-/// The three sub-records take at most 418 bytes. The rest is room for later ones.
+/// Size of an address proof's committed inputs, the bytes its parameter commitment covers. Bind
+/// commits to the same size. The three sub-records below take at most 418 bytes.
 pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
-/// A canonical address: its version byte, then UTF-8 text
+/// A canonical address is a version byte, then the address lines in UTF-8, joined by "\n".
+/// encodeAddress in @zkpassport/utils defines it, so every source gives the same bytes for one
+/// address. A new version byte marks a change to the line normalization.
 pub global CANONICAL_ADDRESS_MAX_LEN: u32 = 256;
 pub global CANONICAL_ADDRESS_VERSION: u8 = 1;
 pub global DG1_LEN: u32 = 95;
 /// Present flag, latitude and longitude in 1e-5 degrees, accuracy in metres, unix time
 pub global LOCATION_LEN: u32 = 21;
-/// What the device attests: address length, padded address, padded DG1, location
+/// Size of the address statement that a phone attests: address length, padded address, padded DG1
+/// of the ID, location reading. getAddressStatementBytes in @zkpassport/utils builds the same bytes.
 pub global ADDRESS_STATEMENT_LEN: u32 = 2 + CANONICAL_ADDRESS_MAX_LEN + DG1_LEN + LOCATION_LEN;
-/// Root key leaf, environment, app id hash, integrity anchor, revocation root
+/// Keys and roots the evidence was checked against: root key leaf, environment, app id hash,
+/// integrity anchor, revocation root. A source fills only the ones it uses.
 pub global ANCHORS_LEN: u32 = 32 + 1 + 32 + 32 + 32;
 /// Method, holder link, anchors
 global CORE_LEN: u32 = 2 + 1 + ANCHORS_LEN;
@@ -27,8 +35,8 @@ pub global ADDRESS_LOCATION: u8 = 3;
 pub global HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
 pub global HOLDER_LINK_FACE_MATCH: u8 = 2;
 
-/// What every address proof commits: the method its circuit proved, how the address is tied to
-/// the identity, and what the evidence was checked against
+/// The sub-record that every address proof commits: the verification method (100 for a chip, for
+/// example), how the address is tied to the ID, and the anchors
 pub struct AddressCore {
     pub verification_method: u16,
     pub holder_link: u8,
@@ -49,7 +57,7 @@ impl AddressCore {
     }
 }
 
-/// The anchors of a device-attested address, as a face match commits them
+/// Anchors of an address that a phone attests, in the order a face match proof commits them
 pub fn attested_anchors(
     root_key_leaf: Field,
     environment: u8,
@@ -75,7 +83,7 @@ pub fn attested_anchors(
     anchors
 }
 
-/// The anchors of an Aadhaar address: the certificate registry root its key is in
+/// Anchors of an Aadhaar address: the certificate registry root that holds UIDAI's key
 pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
     let mut anchors = [0 as u8; ANCHORS_LEN];
     let root: [u8; 32] = certificate_registry_root.to_be_bytes();
@@ -91,7 +99,8 @@ fn is_self_declared(verification_method: u16) -> bool {
     (verification_method >= 300) & (verification_method < 400)
 }
 
-/// Checks a canonical address: its version byte, a length of 2 to 256, zeros after it
+/// Check that an address is canonical: version 1, a length of 2 to 256 bytes, and zero padding, so
+/// one address has one padded form
 pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address_len: u32) {
     assert(address[0] == CANONICAL_ADDRESS_VERSION, "Unknown canonical address version");
     assert(
@@ -105,7 +114,7 @@ pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address
     }
 }
 
-/// SHA-256 over the address statement, the digest the device attests
+/// SHA-256 of the address statement, the digest a phone signs to vouch for an address
 pub fn address_statement_digest(
     address: [u8; CANONICAL_ADDRESS_MAX_LEN],
     address_len: u32,
@@ -131,10 +140,10 @@ pub fn address_statement_digest(
     sha256::sha256_var(statement, ADDRESS_STATEMENT_LEN)
 }
 
-/// The committed inputs: the core, then the address if disclosed and, for a self-declared address,
-/// its location reading, in tag order, then zeros. The same bytes as the utils package's
-/// formatAddressCommittedInputs. Built unconstrained, then checked by reading, which costs fewer
-/// gates than writing at offsets that depend on the request.
+/// The committed inputs, as tag-length-value sub-records then zeros: `core`, the address if the
+/// request discloses it, and the location reading of a self-declared address.
+/// formatAddressCommittedInputs in @zkpassport/utils builds the same bytes. Building them
+/// unconstrained and checking each byte costs fewer gates than writing at request-dependent offsets.
 pub fn committed_inputs(
     core: AddressCore,
     disclose: bool,
@@ -185,7 +194,7 @@ fn check_committed_inputs(
     }
 }
 
-/// Poseidon2 over the proof type, the field count and the committed inputs in 31-byte fields
+/// Parameter commitment of an address proof, hashed with Poseidon2 as bind's is
 pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as Field; 2 + (ADDRESS_COMMITTED_INPUTS_LEN + 30) / 31];
     params[0] = PROOF_TYPE_ADDRESS as Field;
@@ -198,7 +207,7 @@ pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) ->
     Poseidon2::hash(params, params.len())
 }
 
-/// SHA-256 over the proof type, the byte length and the committed inputs, truncated to 31 bytes
+/// Parameter commitment of an address proof for EVM verifiers, hashed with SHA-256 as bind's is
 pub fn calculate_param_commitment_sha2(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as u8; 3 + ADDRESS_COMMITTED_INPUTS_LEN];
     params[0] = PROOF_TYPE_ADDRESS;
