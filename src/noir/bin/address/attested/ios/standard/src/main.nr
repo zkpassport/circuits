@@ -12,9 +12,8 @@ use facematch::constants::{
     CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
-    address_statement_digest, AddressCore, AddressRequest, attested_anchors,
-    calculate_param_commitment, check_address_country, check_canonical_address, committed_inputs,
-    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT,
+    address_statement_digest, AddressCore, attested_anchors, calculate_param_commitment,
+    check_canonical_address, committed_inputs, HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT,
 };
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
@@ -47,13 +46,11 @@ fn main(
     // The canonical address: its version byte, then UTF-8 text, zero-padded
     address: [u8; 256],
     address_len: u32,
-    // Zeros unless the address is self-declared
-    country: [u8; 3],
     // @committed
     // One reading for a self-declared address, all zeros for a document address
     location: [u8; 21],
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -111,21 +108,18 @@ fn main(
     );
 
     check_canonical_address(address, address_len);
-    // A self-declared address carries a country and one location reading; a document address
-    // carries neither
+    // A self-declared address carries one location reading; a document address carries none
     if attestation.tier == 2 {
-        assert(country == [0, 0, 0], "Only a self-declared address carries a country");
         assert(location == [0; 21], "Only a self-declared address carries a location reading");
     } else {
         assert(location[0] == 1, "A self-declared address needs a location reading");
     }
     let statement_digest =
-        address_statement_digest(address, address_len, country, salted_dg1.value, location);
+        address_statement_digest(address, address_len, salted_dg1.value, location);
     assert(
         statement_digest == attestation.statement_digest,
         "The address does not match its attestation",
     );
-    check_address_country(verification_method, request, country);
 
     // Facematch-style disclosure circuits use no OPRF proof: a zero proof skips its verification
     let zero_oprf_proof = commitment::OPRFProof {
@@ -166,7 +160,7 @@ fn main(
         ),
     };
     let param_commitment =
-        calculate_param_commitment(committed_inputs(core, request, address, location));
+        calculate_param_commitment(committed_inputs(core, disclose, address, location));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }
