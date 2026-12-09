@@ -140,6 +140,7 @@ pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
     separator: u8,
 ) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
     assert(len <= READ, "Address is too long");
+
     // Every step writes, to the slot after the address when it drops a byte. A write inside a branch
     // would merge the whole array at every step.
     let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
@@ -152,12 +153,14 @@ pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
         let is_separator = byte == separator;
         let kept = in_address & !is_separator;
         let fed = kept & separated & (address_len > 1);
+
         buffer[if fed & (address_len < CANONICAL_ADDRESS_MAX_LEN) {
             address_len
         } else {
             CANONICAL_ADDRESS_MAX_LEN
         }] = LINE_FEED;
         address_len += fed as u32;
+
         buffer[if kept & (address_len < CANONICAL_ADDRESS_MAX_LEN) {
             address_len
         } else {
@@ -167,10 +170,12 @@ pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
         separated = if in_address { is_separator } else { separated };
     }
     assert(address_len <= CANONICAL_ADDRESS_MAX_LEN, "Address is too long");
+
     let mut address = [0 as u8; CANONICAL_ADDRESS_MAX_LEN];
     for i in 0..CANONICAL_ADDRESS_MAX_LEN {
         address[i] = buffer[i];
     }
+
     (address, address_len)
 }
 

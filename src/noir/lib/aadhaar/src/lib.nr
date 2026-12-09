@@ -35,6 +35,7 @@ global REFERENCE_ID_POSITION: u32 = 1;
 global NAME_POSITION: u32 = 2;
 global DOB_POSITION: u32 = 3;
 global GENDER_POSITION: u32 = 4;
+
 // Care of, district, landmark, house, location, PIN code, post office, state, street,
 // sub-district and VTC
 global FIRST_ADDRESS_POSITION: u32 = 5;

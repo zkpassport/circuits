@@ -199,10 +199,12 @@ fn separated_fields(count: u32) -> ([u8; 300], u32) {
     for i in 0..count {
         bytes[i] = 255;
     }
+
     let tail = [0x31, 0x32, 0xff, 0xff, 0x4d, 0x47, 0x20, 0x52, 0x6f, 0x61, 0x64];
     for i in 0..tail.len() {
         bytes[count + i] = tail[i];
     }
+
     (bytes, count + tail.len())
 }
 
@@ -210,6 +212,7 @@ fn separated_fields(count: u32) -> ([u8; 300], u32) {
 fn test_lines_drop_empty_fields_and_join_with_line_feeds() {
     let (bytes, len) = separated_fields(3);
     let (address, address_len) = lines_to_canonical_address::<300, 266>(bytes, 0, len, 255);
+
     let expected = [0x01, 0x31, 0x32, 0x0a, 0x4d, 0x47, 0x20, 0x52, 0x6f, 0x61, 0x64];
     assert_eq(address_len, expected.len());
     for i in 0..CANONICAL_ADDRESS_MAX_LEN {

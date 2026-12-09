@@ -202,11 +202,13 @@ fn test_address_bounds_cover_the_address_fields() {
 fn assert_address_fields(data: [u8; AADHAAR_MAX_DATA_LENGTH], start: u32, len: u32) {
     let first = "S/O Ram Kumar".as_bytes();
     let last = "Bengaluru".as_bytes();
+
     assert_eq(len, 108 + 10);
     for i in 0..first.len() {
         assert_eq(data[start + i], first[i]);
     }
     assert_eq(data[start + first.len()], 255);
+
     for i in 0..last.len() {
         assert_eq(data[start + len - last.len() + i], last[i]);
     }

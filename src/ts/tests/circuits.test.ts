@@ -4390,7 +4390,9 @@ describe("address aadhaar", () => {
   const FIXTURE = JSON.parse(
     fs.readFileSync(path.join(__dirname, "fixtures/aadhaar-address.json"), "utf8"),
   )
+
   const CIRCUIT = "address_aadhaar"
+
   const HOLDER_LINK_SAME_DOCUMENT = 1
   const ANCHORS = {
     rootKeyLeaf: BigInt(FIXTURE.certificateRegistryRoot),

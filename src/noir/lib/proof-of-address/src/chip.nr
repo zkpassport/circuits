@@ -141,6 +141,7 @@ pub fn dg11_address(
     let address_len = address_end - address_start;
     // Each line feed replaces at least one separator, so the text is never longer than the element
     assert(address_len < CANONICAL_ADDRESS_MAX_LEN, "DG11 address is too long");
+
     lines_to_canonical_address::<DG11_MAX_LEN + READ_MARGIN, CANONICAL_ADDRESS_MAX_LEN - 1>(
         bytes,
         address_start,

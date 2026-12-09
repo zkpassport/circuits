@@ -1,6 +1,7 @@
 // The address an Aadhaar Secure QR code carries, signed by a UIDAI key in the certificate
 // registry. The QR code is the one the Aadhaar base proof committed: its commitment is rebuilt from
 // the same QR data and must equal comm_in.
+
 use aadhaar::{
     AADHAAR_DELIMITER_COUNT, AADHAAR_MAX_DATA_LENGTH, address_bounds,
     calculate_aadhaar_private_nullifier, CERTIFICATE_TREE_HEIGHT, is_v2, parse_aadhaar_data,
@@ -21,8 +22,10 @@ use utils::{
 };
 
 global VERIFICATION_METHOD_UIDAI_AADHAAR: u16 = 101;
+
 // 256 bytes of text in at most 11 fields, and the 10 delimiters between them
 global ADDRESS_FIELDS_MAX_LEN: u32 = 266;
+
 global DELIMITER: u8 = 255;
 
 fn main(
@@ -60,6 +63,7 @@ fn main(
         aadhaar.signed_on <= uidai_cert_expiry as u64,
         "The UIDAI certificate had expired when the QR code was signed",
     );
+
     verify_uidai_key_in_registry(
         pubkey,
         certificate_registry_root,
@@ -73,6 +77,7 @@ fn main(
         revocation_tree_root,
         masterlist_tree_root,
     );
+
     assert(
         verify_signature::<256, 0, AADHAAR_MAX_DATA_LENGTH, 32>(
             pubkey,
