@@ -115,8 +115,10 @@ pub fn check_canonical_address(address: [u8; CANONICAL_ADDRESS_MAX_LEN], address
     }
 }
 
-/// The canonical address held in `len` bytes from `start`: the lines between separators, empty
-/// lines dropped, joined with "\n" and kept as signed. Reads at most `READ` bytes.
+/// Canonical address from the address lines inside signed data, such as a chip's DG11 or an Aadhaar
+/// QR code: the `len` bytes from `start`, split at `separator`, empty lines dropped, joined by "\n".
+/// The line bytes are kept unchanged, so they are the bytes the issuer signed. Reads at most `READ`
+/// bytes.
 pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
     bytes: [u8; N],
     start: u32,
@@ -124,8 +126,8 @@ pub fn lines_to_canonical_address<let N: u32, let READ: u32>(
     separator: u8,
 ) -> ([u8; CANONICAL_ADDRESS_MAX_LEN], u32) {
     assert(len <= READ, "Address is too long");
-    // Writes always happen, to the slot past the address when a byte is dropped: a write inside a
-    // branch would merge the whole array at every step
+    // Every step writes, to the slot after the address when it drops a byte. A write inside a branch
+    // would merge the whole array at every step.
     let mut buffer = [0 as u8; CANONICAL_ADDRESS_MAX_LEN + 1];
     buffer[0] = CANONICAL_ADDRESS_VERSION;
     let mut address_len = 1;
