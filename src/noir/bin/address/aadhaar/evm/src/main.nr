@@ -10,9 +10,8 @@ use commitment::nullify;
 use common::normalize_dg2_hash;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
-    aadhaar_anchors, AddressCore, AddressRequest, calculate_param_commitment_sha2,
-    check_address_country, check_canonical_address, committed_inputs, HOLDER_LINK_SAME_DOCUMENT,
-    lines_to_canonical_address,
+    aadhaar_anchors, AddressCore, calculate_param_commitment_sha2, check_canonical_address,
+    committed_inputs, HOLDER_LINK_SAME_DOCUMENT, lines_to_canonical_address,
 };
 use sig_check_rsa::verify_signature;
 use utils::{
@@ -51,7 +50,7 @@ fn main(
     dg2_hash_salt: Field,
     private_nullifier_salt: Field,
     // @committed
-    request: AddressRequest,
+    disclose: bool,
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -95,7 +94,6 @@ fn main(
         DELIMITER,
     );
     check_canonical_address(address, address_len);
-    check_address_country(VERIFICATION_METHOD_UIDAI_AADHAAR, request, [0, 0, 0]);
 
     let expiry_date: MRZExpiryDate = get_expiry_date_from_mrz(aadhaar.dg1);
     check_expiry_from_date(expiry_date, current_date);
@@ -134,7 +132,7 @@ fn main(
         anchors: aadhaar_anchors(certificate_registry_root),
     };
     let param_commitment =
-        calculate_param_commitment_sha2(committed_inputs(core, request, address, [0; 21]));
+        calculate_param_commitment_sha2(committed_inputs(core, disclose, address, [0; 21]));
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }

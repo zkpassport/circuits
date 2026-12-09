@@ -4384,13 +4384,13 @@ describe("address aadhaar", () => {
   }
 
   const addressInputs = (
-    request: AddressRequest,
+    disclose: boolean,
     overrides: { comm_in?: string; qr_data?: number[] } & Partial<typeof FIXTURE.forged> = {},
   ) => ({
     ...FIXTURE.inputs,
     comm_in: FIXTURE.commOut,
     current_date: nowTimestamp,
-    request: addressRequestInput(request),
+    disclose,
     nullifier_secret: "0x0",
     service_scope: "0x0",
     service_subscope: "0x0",
@@ -4422,8 +4422,7 @@ describe("address aadhaar", () => {
     const commOut = BigInt(base.publicInputs[1])
     expect(commOut).toEqual(BigInt(FIXTURE.commOut))
 
-    const request = { disclose: true }
-    const inputs = addressInputs(request, { comm_in: `0x${commOut.toString(16)}` })
+    const inputs = addressInputs(true, { comm_in: `0x${commOut.toString(16)}` })
     const proof = await circuit.prove(inputs, {
       witness: await circuit.solve(inputs),
       useCli: true,
@@ -4436,7 +4435,7 @@ describe("address aadhaar", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: ANCHORS,
         address: canonicalAddress(FIXTURE.address),
-        request,
+        disclose: true,
       }),
     )
     expect(FIXTURE.address).toEqual(
@@ -4449,8 +4448,7 @@ describe("address aadhaar", () => {
   }, 300000)
 
   test("commits the address without disclosing it, evm", async () => {
-    const request = { disclose: false }
-    const inputs = addressInputs(request)
+    const inputs = addressInputs(false)
     const proof = await evmCircuit.prove(inputs, {
       witness: await evmCircuit.solve(inputs),
       useCli: true,
@@ -4463,7 +4461,7 @@ describe("address aadhaar", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: ANCHORS,
         address: canonicalAddress(FIXTURE.address),
-        request,
+        disclose: false,
       }),
     )
     expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -4479,33 +4477,24 @@ describe("address aadhaar", () => {
   test.each([
     [
       "an address signed by a key outside the certificate registry",
-      { disclose: true },
       FIXTURE.forged,
       "Certificate registry root mismatch",
     ],
     [
       "a QR code altered after UIDAI signed it",
-      { disclose: true },
       { qr_data: tamperedQr() },
       // The RSA library fails one of its own constraints before the circuit's message
       "Cannot satisfy constraint",
     ],
     [
       "a QR code other than the one the base proof committed",
-      { disclose: true },
       { comm_in: "0x1234" },
       "Commitment from 3rd subproof doesn't match in disclosure proof",
     ],
-    [
-      "a country list, which an Aadhaar address has no country for",
-      { disclose: true, countryInclusion: ["IND"] },
-      {},
-      "Address country lists need a self-declared address",
-    ],
-  ] as [string, AddressRequest, Parameters<typeof addressInputs>[1], string][])(
+  ] as [string, Parameters<typeof addressInputs>[1], string][])(
     "refuses %s",
-    async (_, request, overrides, message) => {
-      await expect(circuit.solve(addressInputs(request, overrides))).rejects.toThrow(message)
+    async (_, overrides, message) => {
+      await expect(circuit.solve(addressInputs(true, overrides))).rejects.toThrow(message)
     },
     120000,
   )
