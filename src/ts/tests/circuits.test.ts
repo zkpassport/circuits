@@ -1272,8 +1272,11 @@ describe("subcircuits - RSA PKCS", () => {
   describe("address attested", () => {
     const HOLDER_LINK_SAME_DOCUMENT = 1
     const HOLDER_LINK_FACE_MATCH = 2
+
     const ANDROID_CHAIN = "rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
+
     const ADDRESS = canonicalAddress("51147 KÖLN\nHEIDESTRASSE 17")
+
     // 50.93, 6.96, 3000 m, at 1796206947
     const LOCATION = Uint8Array.from(
       Buffer.from("01004db688000a9ec000000bb8000000006b0ff163", "hex"),
@@ -1291,6 +1294,7 @@ describe("subcircuits - RSA PKCS", () => {
 
     const dataGroup = (n: number) =>
       state.helper.passport!.dataGroups.find((dg: { groupNumber: number }) => dg.groupNumber === n)!
+
     const pad = (bytes: Uint8Array, length: number) => {
       const out = new Uint8Array(length)
       out.set(bytes)
@@ -1308,6 +1312,7 @@ describe("subcircuits - RSA PKCS", () => {
         nowTimestamp,
       )
       delete base.facematch_mode
+
       const clientData = buildAddressClientData({
         tier: opts.tier,
         statementDigest: addressStatementDigest({
@@ -1324,6 +1329,7 @@ describe("subcircuits - RSA PKCS", () => {
           : await buildAndroidKeyAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {
               currentDate: nowTimestamp,
             })
+
       const anchors =
         "playIntegrityPublicKey" in attestation
           ? {
@@ -1348,6 +1354,7 @@ describe("subcircuits - RSA PKCS", () => {
                 new TextEncoder().encode(attestation.appId),
               ),
             }
+
       return {
         anchors,
         inputs: {

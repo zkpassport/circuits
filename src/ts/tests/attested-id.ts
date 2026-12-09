@@ -176,6 +176,7 @@ export function buildAddressClientData(opts: {
 }): Uint8Array {
   const digestInfo = (digest: Uint8Array, oidHex = OID_SHA256) =>
     seq(seq(oid(oidHex)), octets(digest))
+
   const attestation = seq(
     enumerated(opts.tier),
     octets(opts.statementDigest),
@@ -192,6 +193,7 @@ export function buildAddressClientData(opts: {
         ]
       : []),
   )
+
   return seq(int(1), utf8("1.6.5"), enumerated(ATTESTATION_TYPE_ADDRESS), tlv(0xa2, attestation))
 }
 
