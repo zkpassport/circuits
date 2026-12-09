@@ -96,9 +96,7 @@ import {
   addressCommittedInputs,
   addressEvmParamCommitment,
   addressParamCommitment,
-  addressRequestInput,
   addressStatementDigest,
-  type AddressRequest,
   canonicalAddress,
 } from "./proof-of-address"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
@@ -1284,8 +1282,7 @@ describe("subcircuits - RSA PKCS", () => {
     type Platform = "ios" | "android"
     type AddressCase = {
       tier: number
-      request: AddressRequest
-      country?: string
+      disclose: boolean
       location?: Uint8Array
       attestedAddress?: Uint8Array
       identityDg2Hash?: Uint8Array
@@ -1315,7 +1312,6 @@ describe("subcircuits - RSA PKCS", () => {
         tier: opts.tier,
         statementDigest: addressStatementDigest({
           address: opts.attestedAddress ?? ADDRESS,
-          country: opts.country,
           dg1: dataGroup(1).value,
           location: opts.location,
         }),
@@ -1359,9 +1355,8 @@ describe("subcircuits - RSA PKCS", () => {
           ...attestation.inputs,
           address: pad(ADDRESS, 256),
           address_len: ADDRESS.length,
-          country: pad(new TextEncoder().encode(opts.country ?? ""), 3),
           location: pad(opts.location ?? new Uint8Array(), 21),
-          request: addressRequestInput(opts.request),
+          disclose: opts.disclose,
         },
       }
     }
@@ -1384,8 +1379,7 @@ describe("subcircuits - RSA PKCS", () => {
       })
 
       test("a document address from the identity document, disclosed", async () => {
-        const request = { disclose: true }
-        const { anchors, inputs } = await addressInputs(platform, { tier: 2, request })
+        const { anchors, inputs } = await addressInputs(platform, { tier: 2, disclose: true })
         const proof = await circuit.prove(inputs, {
           witness: await circuit.solve(inputs),
           useCli: true,
@@ -1398,23 +1392,17 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_SAME_DOCUMENT,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: true,
           }),
         )
         expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
         expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
       }, 180000)
 
-      test("a self-declared address with country lists and a reading, evm", async () => {
-        const request = {
-          disclose: true,
-          countryInclusion: ["FRA", "DEU"],
-          countryExclusion: ["PRK", "IRN", "CUB"],
-        }
+      test("a self-declared address with a reading, evm", async () => {
         const { anchors, inputs } = await addressInputs(platform, {
           tier: 3,
-          request,
-          country: "DEU",
+          disclose: true,
           location: LOCATION,
         })
         const proof = await evmCircuit.prove(inputs, {
@@ -1429,7 +1417,7 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_SAME_DOCUMENT,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: true,
             location: LOCATION,
           }),
         )
@@ -1437,10 +1425,9 @@ describe("subcircuits - RSA PKCS", () => {
       }, 180000)
 
       test("an address from a second document, linked by a face match", async () => {
-        const request = { disclose: false }
         const { anchors, inputs } = await addressInputs(platform, {
           tier: 2,
-          request,
+          disclose: false,
           secondPortraitHash: sha256(new TextEncoder().encode("licence portrait")),
         })
         const proof = await circuit.prove(inputs, {
@@ -1455,7 +1442,7 @@ describe("subcircuits - RSA PKCS", () => {
             holderLink: HOLDER_LINK_FACE_MATCH,
             anchors,
             address: ADDRESS,
-            request,
+            disclose: false,
           }),
         )
         expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -1464,43 +1451,29 @@ describe("subcircuits - RSA PKCS", () => {
       test.each([
         [
           "an attestation for another ID's portrait",
-          { tier: 2, request: { disclose: true }, identityDg2Hash: new Uint8Array(32).fill(1) },
+          { tier: 2, disclose: true, identityDg2Hash: new Uint8Array(32).fill(1) },
           "The address attestation is for another ID",
         ],
         [
           "an address other than the attested one",
           {
             tier: 2,
-            request: { disclose: true },
+            disclose: true,
             attestedAddress: canonicalAddress("1 OTHER STREET"),
           },
           "The address does not match its attestation",
         ],
         [
-          "a country on a document address",
-          { tier: 2, request: { disclose: true }, country: "DEU" },
-          "Only a self-declared address carries a country",
-        ],
-        [
-          "a country list on a document address",
-          { tier: 2, request: { disclose: true, countryInclusion: ["DEU"] } },
-          "Address country lists need a self-declared address",
-        ],
-        [
           "a self-declared address without a reading",
-          { tier: 3, request: { disclose: true }, country: "DEU" },
+          { tier: 3, disclose: true },
           "A self-declared address needs a location reading",
         ],
         [
           "a reading on a document address",
-          { tier: 2, request: { disclose: true }, location: LOCATION },
+          { tier: 2, disclose: true, location: LOCATION },
           "Only a self-declared address carries a location reading",
         ],
-        [
-          "an attested-ID tier",
-          { tier: 1, request: { disclose: true } },
-          "Not an attested address tier",
-        ],
+        ["an attested-ID tier", { tier: 1, disclose: true }, "Not an attested address tier"],
       ] as [string, AddressCase, string][])("refuses %s", async (_, opts, message) => {
         const { inputs } = await addressInputs(platform, opts)
         await expect(circuit.solve(inputs)).rejects.toThrow(message)
@@ -4265,7 +4238,7 @@ describe("address chip", () => {
     ])
 
   async function chipInputs(
-    request: AddressRequest,
+    disclose: boolean,
     opts: { dg11?: Uint8Array; eContentDg11?: Uint8Array; signedSignature?: Uint8Array } = {},
   ) {
     const dg11 = opts.dg11 ?? dg11Of("HEIDESTRASSE 17<51147 KÖLN")
@@ -4311,7 +4284,7 @@ describe("address chip", () => {
       sod_signature: Array.from(SOD_SIGNATURE),
       dg11: pad(dg11, 1024),
       dg11_len: dg11.length,
-      request: addressRequestInput(request),
+      disclose,
       nullifier_secret: "0x0",
       service_scope: "0x0",
       service_subscope: "0x0",
@@ -4332,8 +4305,7 @@ describe("address chip", () => {
   })
 
   test("proves the address DG11 signs, disclosed, with no nullifier", async () => {
-    const request = { disclose: true }
-    const inputs = await chipInputs(request)
+    const inputs = await chipInputs(true)
     const proof = await circuit.prove(inputs as any, {
       witness: await circuit.solve(inputs as any),
       useCli: true,
@@ -4346,7 +4318,7 @@ describe("address chip", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: NO_ANCHORS,
         address: canonicalAddress("HEIDESTRASSE 17\n51147 KÖLN"),
-        request,
+        disclose: true,
       }),
     )
     expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -4356,8 +4328,7 @@ describe("address chip", () => {
   }, 180000)
 
   test("commits the address without disclosing it, evm", async () => {
-    const request = { disclose: false }
-    const inputs = await chipInputs(request, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
+    const inputs = await chipInputs(false, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
     const proof = await evmCircuit.prove(inputs as any, {
       witness: await evmCircuit.solve(inputs as any),
       useCli: true,
@@ -4370,7 +4341,7 @@ describe("address chip", () => {
         holderLink: HOLDER_LINK_SAME_DOCUMENT,
         anchors: NO_ANCHORS,
         address: canonicalAddress("HEIDESTRASSE 17\n51147 KOELN"),
-        request,
+        disclose: false,
       }),
     )
     expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
@@ -4379,26 +4350,18 @@ describe("address chip", () => {
   test.each([
     [
       "a DG11 other than the one eContent signs",
-      { disclose: true },
       { eContentDg11: dg11Of("ANOTHER STREET 1<10115 BERLIN") },
       "Hash of DG11 not found in eContent",
     ],
     [
       "eContent from a signature the ID wasn't checked with",
-      { disclose: true },
       { signedSignature: new Uint8Array(256).fill(9) },
       "eContent is not the one the ID was checked with",
     ],
-    [
-      "a country list, which a chip address has no country for",
-      { disclose: true, countryInclusion: ["DEU"] },
-      {},
-      "Address country lists need a self-declared address",
-    ],
-  ] as [string, AddressRequest, Parameters<typeof chipInputs>[1], string][])(
+  ] as [string, Parameters<typeof chipInputs>[1], string][])(
     "refuses %s",
-    async (_, request, opts, message) => {
-      const inputs = await chipInputs(request, opts)
+    async (_, opts, message) => {
+      const inputs = await chipInputs(true, opts)
       await expect(circuit.solve(inputs as any)).rejects.toThrow(message)
     },
     60000,
