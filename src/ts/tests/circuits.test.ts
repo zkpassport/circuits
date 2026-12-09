@@ -1269,11 +1269,14 @@ describe("subcircuits - RSA PKCS", () => {
   describe("address attested ios", () => {
     const HOLDER_LINK_SAME_DOCUMENT = 1
     const HOLDER_LINK_FACE_MATCH = 2
+
     const ADDRESS = canonicalAddress("51147 KÖLN\nHEIDESTRASSE 17")
+
     // 50.93, 6.96, 3000 m, at 1796206947
     const LOCATION = Uint8Array.from(
       Buffer.from("01004db688000a9ec000000bb8000000006b0ff163", "hex"),
     )
+
     let circuit: Circuit
     let evmCircuit: Circuit
 
@@ -1308,6 +1311,7 @@ describe("subcircuits - RSA PKCS", () => {
         nowTimestamp,
       )
       delete base.facematch_mode
+
       const clientData = buildAddressClientData({
         tier: opts.tier,
         statementDigest: addressStatementDigest({
@@ -1319,6 +1323,7 @@ describe("subcircuits - RSA PKCS", () => {
         secondPortraitHash: opts.secondPortraitHash,
       })
       const attestation = await buildIosAppAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {})
+
       const pad = (bytes: Uint8Array, length: number) => {
         const out = new Uint8Array(length)
         out.set(bytes)

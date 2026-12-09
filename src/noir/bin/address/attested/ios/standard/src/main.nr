@@ -88,6 +88,7 @@ fn main(
         verify_environment(environment, auth_data),
         "Failed to verify environment: AAGUID mismatch",
     );
+
     let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
@@ -108,12 +109,14 @@ fn main(
     );
 
     check_canonical_address(address, address_len);
+
     // A self-declared address carries one location reading; a document address carries none
     if attestation.tier == 2 {
         assert(location == [0; 21], "Only a self-declared address carries a location reading");
     } else {
         assert(location[0] == 1, "A self-declared address needs a location reading");
     }
+
     let statement_digest =
         address_statement_digest(address, address_len, salted_dg1.value, location);
     assert(

@@ -38,6 +38,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
 
     let (version_len, version_offset) = expect_element(client_data, offset, 0x02);
     assert((version_len == 1) & (client_data[version_offset] == 1), "Unknown client data version");
+
     let (app_version_len, app_version_offset) =
         expect_element(client_data, version_offset + 1, 0x0c);
     offset = app_version_offset + app_version_len;
@@ -76,6 +77,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
         assert(match_offset + match_len == end, "Malformed second document match");
         let (inner_len, inner_offset) = expect_element(client_data, match_offset, 0x30);
         assert(inner_offset + inner_len == end, "Malformed second document match");
+
         let (hash, hash_len, after_hash) = read_digest_info(client_data, inner_offset);
         let (mode_len, mode_offset) = expect_element(client_data, after_hash, 0x0a);
         assert(
@@ -83,6 +85,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
             "A second document needs a strict face match",
         );
         assert(mode_offset + 1 == end, "Malformed second document match");
+
         second_portrait_hash = hash;
         second_portrait_hash_len = hash_len;
     }
@@ -128,12 +131,14 @@ fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u
         "Invalid digest length",
     );
     assert(digest_offset + digest_len == info_offset + info_len, "Malformed DigestInfo");
+
     let mut digest = [0 as u8; 64];
     for i in 0..64 {
         if i < digest_len {
             digest[i] = data[digest_offset + i];
         }
     }
+
     (digest, digest_len, digest_offset + digest_len)
 }
 
@@ -165,12 +170,14 @@ mod tests {
         for i in 0..N {
             out[i] = bytes[i];
         }
+
         out
     }
 
     #[test]
     fn test_document_address() {
         let parsed = parse_address_client_data(padded(DOCUMENT));
+
         assert_eq(parsed.tier, 2);
         assert_eq(
             parsed.statement_digest,
@@ -188,6 +195,7 @@ mod tests {
     #[test]
     fn test_self_declared_address_from_a_second_document() {
         let parsed = parse_address_client_data(padded(SELF_DECLARED));
+
         assert_eq(parsed.tier, 3);
         assert_eq(parsed.statement_digest[0], 0x85);
         assert_eq(parsed.identity_dg2_hash_len, 20);
