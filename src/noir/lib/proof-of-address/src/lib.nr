@@ -8,8 +8,8 @@ use utils::constants::PROOF_TYPE_ADDRESS;
 
 pub mod tests;
 
-/// Size of an address proof's committed inputs, the bytes its parameter commitment covers. Bind
-/// commits to the same size. The three sub-records below take at most 418 bytes.
+/// Size of an address proof's committed inputs, the bytes its parameter commitment covers. The
+/// three sub-records below take at most 418 bytes.
 pub global ADDRESS_COMMITTED_INPUTS_LEN: u32 = 509;
 
 /// A canonical address is a version byte, then the address lines in UTF-8, joined by "\n".
@@ -219,7 +219,7 @@ fn check_committed_inputs(
     }
 }
 
-/// Parameter commitment of an address proof, hashed with Poseidon2 as bind's is
+/// Parameter commitment of an address proof, hashed with Poseidon2
 pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as Field; 2 + (ADDRESS_COMMITTED_INPUTS_LEN + 30) / 31];
     params[0] = PROOF_TYPE_ADDRESS as Field;
@@ -234,7 +234,7 @@ pub fn calculate_param_commitment(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) ->
     Poseidon2::hash(params, params.len())
 }
 
-/// Parameter commitment of an address proof for EVM verifiers, hashed with SHA-256 as bind's is
+/// Parameter commitment of an address proof for EVM verifiers, hashed with SHA-256
 pub fn calculate_param_commitment_sha2(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) -> Field {
     let mut params = [0 as u8; 3 + ADDRESS_COMMITTED_INPUTS_LEN];
     params[0] = PROOF_TYPE_ADDRESS;
