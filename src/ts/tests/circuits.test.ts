@@ -1272,6 +1272,7 @@ describe("subcircuits - RSA PKCS", () => {
     const HOLDER_LINK_FACE_MATCH = 2
     const ANDROID_CHAIN = "rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
     const ADDRESS = canonicalAddress("51147 KÖLN\nHEIDESTRASSE 17")
+
     // 50.93, 6.96, 3000 m, at 1796206947
     const LOCATION = Uint8Array.from(
       Buffer.from("01004db688000a9ec000000bb8000000006b0ff163", "hex"),
@@ -1306,6 +1307,7 @@ describe("subcircuits - RSA PKCS", () => {
         nowTimestamp,
       )
       delete base.facematch_mode
+
       const clientData = buildAddressClientData({
         tier: opts.tier,
         statementDigest: addressStatementDigest({
