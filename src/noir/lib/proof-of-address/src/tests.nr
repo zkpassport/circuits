@@ -4,7 +4,8 @@ use crate::{
     aadhaar_anchors, ADDRESS_COMMITTED_INPUTS_LEN, address_statement_digest, AddressCore,
     attested_anchors, calculate_param_commitment, calculate_param_commitment_sha2,
     CANONICAL_ADDRESS_MAX_LEN, check_canonical_address, check_committed_inputs, committed_inputs,
-    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT, unsafe_format_committed_inputs,
+    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT, lines_to_canonical_address,
+    unsafe_format_committed_inputs,
 };
 
 // "51147 KÖLN\nHEIDESTRASSE 17", version byte first
@@ -190,4 +191,51 @@ fn test_extra_sub_record_fails() {
     let mut inputs = unsafe { honest_inputs() };
     inputs[418] = 4;
     check(inputs);
+}
+
+// Fields separated by 255, as in an Aadhaar QR: `count` empty fields, then "12", "", "MG Road"
+fn separated_fields(count: u32) -> ([u8; 300], u32) {
+    let mut bytes = [0 as u8; 300];
+    for i in 0..count {
+        bytes[i] = 255;
+    }
+
+    let tail = [0x31, 0x32, 0xff, 0xff, 0x4d, 0x47, 0x20, 0x52, 0x6f, 0x61, 0x64];
+    for i in 0..tail.len() {
+        bytes[count + i] = tail[i];
+    }
+
+    (bytes, count + tail.len())
+}
+
+#[test]
+fn test_lines_drop_empty_fields_and_join_with_line_feeds() {
+    let (bytes, len) = separated_fields(3);
+    let (address, address_len) = lines_to_canonical_address::<300, 266>(bytes, 0, len, 255);
+
+    let expected = [0x01, 0x31, 0x32, 0x0a, 0x4d, 0x47, 0x20, 0x52, 0x6f, 0x61, 0x64];
+    assert_eq(address_len, expected.len());
+    for i in 0..CANONICAL_ADDRESS_MAX_LEN {
+        assert_eq(address[i], if i < expected.len() { expected[i] } else { 0 });
+    }
+}
+
+#[test]
+fn test_lines_read_past_256_bytes_of_empty_fields() {
+    let (bytes, len) = separated_fields(250);
+    let (address, address_len) = lines_to_canonical_address::<300, 266>(bytes, 0, len, 255);
+    assert_eq(address_len, 11);
+    assert_eq(address[3], 0x0a);
+}
+
+#[test(should_fail_with = "Address is too long")]
+fn test_lines_refuse_more_than_the_read_limit() {
+    let (bytes, len) = separated_fields(3);
+    let _ = lines_to_canonical_address::<300, 8>(bytes, 0, len, 255);
+}
+
+#[test(should_fail_with = "Address is too long")]
+fn test_lines_refuse_an_address_over_256_bytes() {
+    let bytes = [0x41 as u8; 300];
+    let _ = lines_to_canonical_address::<300, 266>(bytes, 0, 260, 255);
 }

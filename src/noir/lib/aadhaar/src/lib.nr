@@ -36,6 +36,11 @@ global NAME_POSITION: u32 = 2;
 global DOB_POSITION: u32 = 3;
 global GENDER_POSITION: u32 = 4;
 
+// Care of, district, landmark, house, location, PIN code, post office, state, street,
+// sub-district and VTC
+global FIRST_ADDRESS_POSITION: u32 = 5;
+global LAST_ADDRESS_POSITION: u32 = 15;
+
 global DG1_HEADER: [u8; 5] = [0x61, 0x5B, 0x5F, 0x1F, 0x58];
 global DOCUMENT_TYPE: [u8; 2] = [73, 68];
 global ISSUING_COUNTRY: [u8; 3] = [73, 78, 68];
@@ -334,6 +339,14 @@ pub fn parse_aadhaar_data(
         photo_hash: hash_photo(data, data_length, delimiter_indices, delimiter_count, v2),
         signed_on: Date::from_bytes_long_year(signing_date).to_timestamp(),
     }
+}
+
+/// Where the 11 address fields are in the QR data: the start of the first and the length up to the
+/// end of the last, the delimiters between them included
+pub fn address_bounds(delimiter_indices: [u32; AADHAAR_DELIMITER_COUNT], v2: bool) -> (u32, u32) {
+    let offset = if v2 { 1 } else { 0 };
+    let start = field_start(delimiter_indices, FIRST_ADDRESS_POSITION + offset);
+    (start, delimiter_indices[LAST_ADDRESS_POSITION + offset] - start)
 }
 
 // The signature changes with every QR code, so the nullifier comes from the photo, which doesn't
