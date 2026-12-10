@@ -1,9 +1,12 @@
-use crate::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
-use proof_of_address::{
+use crate::{
     address_statement_digest, check_canonical_address, HOLDER_LINK_FACE_MATCH,
     HOLDER_LINK_SAME_DOCUMENT,
 };
+use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
 use utils::{poseidon2_hash_packed, types::DG1Data};
+
+/// The longest address client data: a 64-byte app version and two SHA-512 digests
+pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 
 /// The platform's offset in a verification method: 200 and 300 on iOS, 201 and 301 on Android
 pub global PLATFORM_IOS: u16 = 0;
@@ -196,8 +199,7 @@ fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u
 }
 
 mod tests {
-    use crate::address::parse_address_client_data;
-    use crate::constants::ADDRESS_CLIENT_DATA_MAX_LEN;
+    use crate::attested::{ADDRESS_CLIENT_DATA_MAX_LEN, parse_address_client_data};
 
     // From the utils package's encodeAddressClientData: a document address with a SHA-256 identity
     // DG2 hash, and a self-declared one with a SHA-1 identity hash and a SHA-512 second portrait

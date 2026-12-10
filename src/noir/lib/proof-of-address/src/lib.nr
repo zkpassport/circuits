@@ -6,6 +6,7 @@
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
 
+pub mod attested;
 pub mod chip;
 pub mod tests;
 

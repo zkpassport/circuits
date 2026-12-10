@@ -25,5 +25,3 @@ pub global ATTESTATION_TYPE_ATTESTED_ID: u8 = 2;
 // An address read from a document or declared by the user, in its own client data: its own
 // AttestationData alternative ([2]) and size limit, with no face match fields
 pub global ATTESTATION_TYPE_ADDRESS: u8 = 3;
-// The longest address client data: a 64-byte app version and two SHA-512 digests
-pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
