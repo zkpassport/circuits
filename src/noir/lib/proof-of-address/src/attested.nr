@@ -1,8 +1,14 @@
 use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
+use utils::der;
 
 /// The longest address client data: a 64-byte app version and two SHA-512 digests, the hash of
 /// the ID's DG2 and the hash of the second document's portrait
 pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
+
+/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
+global ADDRESS_ATTESTATION_TAG: u8 = 0xa2;
+/// The `[0]` tag of the optional `secondDocument`
+global SECOND_DOCUMENT_TAG: u8 = 0xa0;
 
 /// What a device attests about an address: the ZKPassportAppAttest client data of the address
 /// type, whose data is the `[2] AddressAttestation` alternative
@@ -34,33 +40,34 @@ pub struct AddressAttestation {
 /// }
 /// ```
 pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAttestation {
-    let (top_len, mut offset) = expect_element(client_data, 0, 0x30);
+    let (top_len, mut offset) = der::expect(client_data, 0, der::SEQUENCE);
     let end = offset + top_len;
     assert(end <= N, "Client data exceeds its buffer");
 
-    let (version_len, version_offset) = expect_element(client_data, offset, 0x02);
+    let (version_len, version_offset) = der::expect(client_data, offset, der::INTEGER);
     assert((version_len == 1) & (client_data[version_offset] == 1), "Unknown client data version");
 
     let (app_version_len, app_version_offset) =
-        expect_element(client_data, version_offset + 1, 0x0c);
+        der::expect(client_data, version_offset + 1, der::UTF8_STRING);
     offset = app_version_offset + app_version_len;
 
-    let (type_len, type_offset) = expect_element(client_data, offset, 0x0a);
+    let (type_len, type_offset) = der::expect(client_data, offset, der::ENUMERATED);
     assert(
         (type_len == 1) & (client_data[type_offset] == ATTESTATION_TYPE_ADDRESS),
         "Attestation is not for an address",
     );
 
-    let (choice_len, choice_offset) = expect_element(client_data, type_offset + 1, 0xa2);
+    let (choice_len, choice_offset) =
+        der::expect(client_data, type_offset + 1, ADDRESS_ATTESTATION_TAG);
     assert(choice_offset + choice_len == end, "Trailing data after the address attestation");
-    let (sequence_len, sequence_offset) = expect_element(client_data, choice_offset, 0x30);
+    let (sequence_len, sequence_offset) = der::expect(client_data, choice_offset, der::SEQUENCE);
     assert(sequence_offset + sequence_len == end, "Malformed address attestation");
 
-    let (tier_len, tier_offset) = expect_element(client_data, sequence_offset, 0x0a);
+    let (tier_len, tier_offset) = der::expect(client_data, sequence_offset, der::ENUMERATED);
     assert(tier_len == 1, "Malformed tier");
     let tier = client_data[tier_offset];
 
-    let (digest_len, digest_offset) = expect_element(client_data, tier_offset + 1, 0x04);
+    let (digest_len, digest_offset) = der::expect(client_data, tier_offset + 1, der::OCTET_STRING);
     assert(digest_len == 32, "The address digest must be SHA-256");
     let mut statement_digest = [0 as u8; 32];
     for i in 0..32 {
@@ -73,13 +80,14 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
 
     let has_second_document = after_identity < end;
     if has_second_document {
-        let (match_len, match_offset) = expect_element(client_data, after_identity, 0xa0);
+        let (match_len, match_offset) =
+            der::expect(client_data, after_identity, SECOND_DOCUMENT_TAG);
         assert(match_offset + match_len == end, "Malformed second document match");
-        let (inner_len, inner_offset) = expect_element(client_data, match_offset, 0x30);
+        let (inner_len, inner_offset) = der::expect(client_data, match_offset, der::SEQUENCE);
         assert(inner_offset + inner_len == end, "Malformed second document match");
 
         let (_, _, after_hash) = read_digest_info(client_data, inner_offset);
-        let (mode_len, mode_offset) = expect_element(client_data, after_hash, 0x0a);
+        let (mode_len, mode_offset) = der::expect(client_data, after_hash, der::ENUMERATED);
         assert(
             (mode_len == 1) & (client_data[mode_offset] == FACEMATCH_MODE_STRICT),
             "A second document needs a strict face match",
@@ -96,27 +104,13 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
     }
 }
 
-/// Checks the tag at `offset` and returns the element's content length and where its content
-/// starts. Lengths take the short form or one or two long-form bytes.
-fn expect_element<let N: u32>(data: [u8; N], offset: u32, tag: u8) -> (u32, u32) {
-    assert(data[offset] == tag, "Unexpected tag in client data");
-    let first = data[offset + 1];
-    if (first & 0x80) == 0 {
-        (first as u32, offset + 2)
-    } else if first == 0x81 {
-        (data[offset + 2] as u32, offset + 3)
-    } else {
-        assert(first == 0x82, "Unsupported length in client data");
-        ((data[offset + 2] as u32) * 256 + data[offset + 3] as u32, offset + 4)
-    }
-}
-
 /// Reads a DigestInfo: SEQUENCE { AlgorithmIdentifier, OCTET STRING }. Returns the digest padded
 /// to 64 bytes, its length (SHA-1 to SHA-512) and the offset after the DigestInfo.
 fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u32) {
-    let (info_len, info_offset) = expect_element(data, offset, 0x30);
-    let (algorithm_len, algorithm_offset) = expect_element(data, info_offset, 0x30);
-    let (digest_len, digest_offset) = expect_element(data, algorithm_offset + algorithm_len, 0x04);
+    let (info_len, info_offset) = der::expect(data, offset, der::SEQUENCE);
+    let (algorithm_len, algorithm_offset) = der::expect(data, info_offset, der::SEQUENCE);
+    let (digest_len, digest_offset) =
+        der::expect(data, algorithm_offset + algorithm_len, der::OCTET_STRING);
     assert(
         (digest_len == 20)
             | (digest_len == 28)
