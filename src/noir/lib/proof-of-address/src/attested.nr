@@ -5,7 +5,8 @@ use crate::{
 use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
 use utils::{poseidon2_hash_packed, types::DG1Data};
 
-/// The longest address client data: a 64-byte app version and two SHA-512 digests
+/// The longest address client data: a 64-byte app version and two SHA-512 digests, the hash of
+/// the ID's DG2 and the hash of the second document's portrait
 pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 
 /// The platform's offset in a verification method: 200 and 300 on iOS, 201 and 301 on Android
