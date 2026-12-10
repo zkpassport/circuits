@@ -13,11 +13,10 @@ pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 pub global PLATFORM_IOS: u16 = 0;
 pub global PLATFORM_ANDROID: u16 = 1;
 
-/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`. A context-specific
-/// tag byte is 0x80 for the class, plus 0x20 for a constructed element, plus the tag number.
-global ADDRESS_ATTESTATION_TAG: u8 = 0xa2;
+/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
+global ADDRESS_ATTESTATION_TAG: u8 = der::context_tag(2);
 /// The `[0]` tag of the optional `secondDocument`
-global SECOND_DOCUMENT_TAG: u8 = 0xa0;
+global SECOND_DOCUMENT_TAG: u8 = der::context_tag(0);
 
 /// What a device attests about an address: the ZKPassportAppAttest client data of the address
 /// type, whose data is the `[2] AddressAttestation` alternative
@@ -137,7 +136,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
     }
 
     let (identity_dg2_hash, identity_dg2_hash_len, after_identity) =
-        read_digest_info(client_data, digest_offset + 32);
+        der::read_digest_info(client_data, digest_offset + 32);
     assert(after_identity <= end, "Malformed address attestation");
 
     let has_second_document = after_identity < end;
@@ -148,7 +147,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
         let (inner_len, inner_offset) = der::expect(client_data, match_offset, der::SEQUENCE);
         assert(inner_offset + inner_len == end, "Malformed second document match");
 
-        let (_, _, after_hash) = read_digest_info(client_data, inner_offset);
+        let (_, _, after_hash) = der::read_digest_info(client_data, inner_offset);
         let (mode_len, mode_offset) = der::expect(client_data, after_hash, der::ENUMERATED);
         assert(
             (mode_len == 1) & (client_data[mode_offset] == FACEMATCH_MODE_STRICT),
@@ -164,33 +163,6 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
         identity_dg2_hash_len,
         has_second_document,
     }
-}
-
-/// Reads a DigestInfo: SEQUENCE { AlgorithmIdentifier, OCTET STRING }. Returns the digest padded
-/// to 64 bytes, its length (SHA-1 to SHA-512) and the offset after the DigestInfo.
-fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u32) {
-    let (info_len, info_offset) = der::expect(data, offset, der::SEQUENCE);
-    let (algorithm_len, algorithm_offset) = der::expect(data, info_offset, der::SEQUENCE);
-    let (digest_len, digest_offset) =
-        der::expect(data, algorithm_offset + algorithm_len, der::OCTET_STRING);
-    assert(
-        (digest_len == 20)
-            | (digest_len == 28)
-            | (digest_len == 32)
-            | (digest_len == 48)
-            | (digest_len == 64),
-        "Invalid digest length",
-    );
-    assert(digest_offset + digest_len == info_offset + info_len, "Malformed DigestInfo");
-
-    let mut digest = [0 as u8; 64];
-    for i in 0..64 {
-        if i < digest_len {
-            digest[i] = data[digest_offset + i];
-        }
-    }
-
-    (digest, digest_len, digest_offset + digest_len)
 }
 
 mod tests {
