@@ -172,6 +172,14 @@ fn test_hardware_device_state_rejects_software_key() {
     verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
 }
 
+// KeyMint's own enum has a software level of 100 above the two hardware ones
+#[test(should_fail_with = "Attested key must live in a TEE or StrongBox")]
+fn test_hardware_device_state_rejects_unknown_security_level() {
+    let mut description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    description.keymint_security_level = 100;
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
 #[test(should_fail_with = "Key attestation must come from a TEE or StrongBox")]
 fn test_hardware_device_state_rejects_software_attestation() {
     let mut description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);

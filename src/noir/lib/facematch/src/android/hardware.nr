@@ -2,12 +2,16 @@ use crate::constants::{APP_ATTEST_ENV_DEVELOPMENT, APP_ATTEST_ENV_PRODUCTION};
 use super::AndroidKeyDescription;
 use super::constants::{
     ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, ANDROID_LEAF_APP_SIGNER_PRODUCTION,
-    ANDROID_LEAF_VERIFIED_BOOT_KEY, ANDROID_REVOCATION_TREE_DEPTH,
+    ANDROID_LEAF_VERIFIED_BOOT_KEY, ANDROID_REVOCATION_TREE_DEPTH, KM_SECURITY_LEVEL_STRONGBOX,
     KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT, VERIFIED_BOOT_STATE_SELF_SIGNED,
     VERIFIED_BOOT_STATE_VERIFIED,
 };
 use super::revocation::is_in_tree;
 use utils::poseidon2_hash_packed;
+
+fn is_hardware_level(level: u8) -> bool {
+    (level == KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT) | (level == KM_SECURITY_LEVEL_STRONGBOX)
+}
 
 /// Asserts that key attestation alone vouches for the device: the key lives in a TEE or
 /// StrongBox, the bootloader is locked, and the OS booted verified, either with the OEM key or
@@ -19,11 +23,11 @@ pub fn verify_hardware_device_state<let APP_ID_MAX_LEN: u32>(
     boot_key_path: [Field; ANDROID_REVOCATION_TREE_DEPTH],
 ) {
     assert(
-        key_description.attestation_security_level >= KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+        is_hardware_level(key_description.attestation_security_level),
         "Key attestation must come from a TEE or StrongBox",
     );
     assert(
-        key_description.keymint_security_level >= KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT,
+        is_hardware_level(key_description.keymint_security_level),
         "Attested key must live in a TEE or StrongBox",
     );
     assert(key_description.device_locked, "Bootloader must be locked");
