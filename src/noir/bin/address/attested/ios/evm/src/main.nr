@@ -1,18 +1,20 @@
 use commitment::nullify;
 use data_check_expiry::check_expiry_from_date;
 use facematch::{
-    address::{check_address_attestation, PLATFORM_IOS},
     calculate_attestation_registry_leaf,
     ios::{get_app_id_from_credential_tbs, verify_auth_data_and_client_data, verify_environment},
     verify_credential_certificate,
     verify_intermediate_certificate,
 };
 use facematch::constants::{
-    ADDRESS_CLIENT_DATA_MAX_LEN, APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_APPLE, AUTH_DATA_MAX_LEN,
-    CREDENTIAL_TBS_MAX_LEN,
+    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_APPLE, AUTH_DATA_MAX_LEN, CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
-    AddressCore, attested_anchors, calculate_param_commitment_sha2, committed_inputs,
+    AddressCore,
+    attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_IOS},
+    attested_anchors,
+    calculate_param_commitment_sha2,
+    committed_inputs,
 };
 use utils::{poseidon2_hash_packed, split_array, types::{DG1Data, MRZExpiryDate, SaltedValue}};
 
