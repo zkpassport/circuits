@@ -18,7 +18,7 @@ pub global PLATFORM_ANDROID: u16 = 1;
 pub struct AddressAttestation {
     /// The verification tier: 2 for a document the device read, 3 for a self-declared address
     pub tier: u8,
-    /// SHA-256 of the address statement
+    /// SHA-256 of the address statement, as `address_statement_digest` computes it
     pub statement_digest: [u8; 32],
     pub identity_dg2_hash: [u8; 64],
     pub identity_dg2_hash_len: u32,
