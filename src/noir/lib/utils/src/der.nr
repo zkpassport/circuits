@@ -85,7 +85,10 @@ pub fn read_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
 }
 
 mod tests {
-    use super::{context_tag, expect, read_digest_info, read_length, SEQUENCE, SET};
+    use super::{
+        context_tag, expect, OBJECT_IDENTIFIER, OCTET_STRING, read_digest_info, read_length,
+        SEQUENCE, SET,
+    };
 
     #[test]
     fn test_tags_have_their_der_values() {
@@ -97,18 +100,18 @@ mod tests {
 
     #[test]
     fn test_read_digest_info_returns_the_padded_digest() {
-        // SEQUENCE { SEQUENCE { OID sha256 }, OCTET STRING (32 bytes of 0x11) }
-        let mut data = [0x11 as u8; 49];
-        let head = [
-            0x30, 0x2f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
-            0x01, 0x04, 0x20,
-        ];
-        for i in 0..17 {
-            data[i] = head[i];
-        }
+        // id-sha256, 2.16.840.1.101.3.4.2.1
+        let sha256_oid = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01];
+        let oid_len = sha256_oid.len() as u8;
+        let algorithm = [SEQUENCE, 2 + oid_len, OBJECT_IDENTIFIER, oid_len].concat(sha256_oid);
+        let digest_element = [OCTET_STRING, 32].concat([0x11; 32]);
+        let data = [SEQUENCE, (algorithm.len() + digest_element.len()) as u8]
+            .concat(algorithm)
+            .concat(digest_element);
+
         let (digest, digest_len, end) = read_digest_info(data, 0);
         assert_eq(digest_len, 32);
-        assert_eq(end, 49);
+        assert_eq(end, data.len());
         assert_eq(digest[31], 0x11);
         assert_eq(digest[32], 0);
     }
