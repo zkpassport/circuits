@@ -5,8 +5,9 @@ use sha512::sha384;
 use sig_check_ecdsa::{verify_nist_p256, verify_nist_p384};
 use utils::{
     check_zero_padding, find_subarray_index, find_subarray_index_strict, get_array_slice,
-    poseidon2_hash_packed, read_der_length, unsafe_get_asn1_element_length,
+    poseidon2_hash_packed, unsafe_get_asn1_element_length,
 };
+use utils::der::{self, read_length};
 
 pub mod constants;
 pub mod token;
@@ -17,14 +18,14 @@ pub mod tests;
 /// Advance from a TLV's tag octet (at `pos`) to the start of its content (descend into
 /// a constructed element).
 fn enter_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
-    let (_, consumed) = read_der_length(tbs, pos + 1);
+    let (_, consumed) = read_length(tbs, pos + 1);
     pos + 1 + consumed
 }
 
 /// Advance from a TLV's tag octet (at `pos`) past the whole element (skip it entirely).
 /// Assumes a single-byte tag.
 fn skip_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
-    let (len, consumed) = read_der_length(tbs, pos + 1);
+    let (len, consumed) = read_length(tbs, pos + 1);
     pos + 1 + consumed + len
 }
 
@@ -51,14 +52,8 @@ fn tag_length<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
 /// authorization entry): skip the identifier octets, then the length field and content.
 fn skip_tagged_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
     let tl: u32 = tag_length(tbs, pos);
-    let (len, consumed) = read_der_length(tbs, pos + tl);
+    let (len, consumed) = read_length(tbs, pos + tl);
     pos + tl + consumed + len
-}
-
-/// Assert the single-byte-tag TLV at `pos` carries `tag`, then descend into its content.
-fn expect_enter<let N: u32>(tbs: [u8; N], pos: u32, tag: u8) -> u32 {
-    assert(tbs[pos] == tag, "unexpected DER tag while walking credential TBS");
-    enter_element(tbs, pos)
 }
 
 /// Bounds of the softwareEnforced authorization list of the Android KeyDescription
@@ -83,18 +78,18 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     );
 
     let mut p: u32 = oid_offset + OID_ANDROID_KEY_ATTESTATION.len();
-    p = expect_enter(tbs, p, 0x04);
-    let (description_len, description_consumed) = read_der_length(tbs, p + 1);
+    p = der::expect(tbs, p, der::OCTET_STRING).1;
+    let (description_len, description_consumed) = read_length(tbs, p + 1);
     let description_end = p + 1 + description_consumed + description_len;
     assert(description_end <= TBS_MAX_LEN, "KeyDescription exceeds certificate bounds");
-    p = expect_enter(tbs, p, 0x30);
+    p = der::expect(tbs, p, der::SEQUENCE).1;
 
     for _ in 0..6 {
         p = skip_element(tbs, p);
     }
 
-    assert(tbs[p] == 0x30, "softwareEnforced SEQUENCE not found");
-    let (sw_len, sw_consumed) = read_der_length(tbs, p + 1);
+    assert(tbs[p] == der::SEQUENCE, "softwareEnforced SEQUENCE not found");
+    let (sw_len, sw_consumed) = read_length(tbs, p + 1);
     let software_enforced_start = p + 1 + sw_consumed;
     let software_enforced_end = software_enforced_start + sw_len;
     assert(software_enforced_end <= description_end, "softwareEnforced exceeds KeyDescription");
@@ -113,7 +108,7 @@ fn find_authorization_entry<let N: u32>(tbs: [u8; N], start: u32, end: u32, tag:
     for _ in 0..MAX_ENTRIES {
         if !found & (p + 3 <= end) {
             if (tbs[p] == tag[0]) & (tbs[p + 1] == tag[1]) & (tbs[p + 2] == tag[2]) {
-                let (len, consumed) = read_der_length(tbs, p + 3);
+                let (len, consumed) = read_length(tbs, p + 3);
                 content_offset = p + 3 + consumed;
                 assert(content_offset + len <= end, "authorization entry exceeds its list");
                 found = true;
@@ -139,12 +134,12 @@ fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>
         layout.software_enforced_end,
         [0xBF, 0x85, 0x45],
     );
-    q = expect_enter(tbs, q, 0x04);
-    q = expect_enter(tbs, q, 0x30);
-    q = expect_enter(tbs, q, 0x31);
-    q = expect_enter(tbs, q, 0x30);
-    assert(tbs[q] == 0x04, "packageName OCTET STRING not found");
-    let (app_id_length, app_id_len_bytes) = read_der_length(tbs, q + 1);
+    q = der::expect(tbs, q, der::OCTET_STRING).1;
+    q = der::expect(tbs, q, der::SEQUENCE).1;
+    q = der::expect(tbs, q, der::SET).1;
+    q = der::expect(tbs, q, der::SEQUENCE).1;
+    assert(tbs[q] == der::OCTET_STRING, "packageName OCTET STRING not found");
+    let (app_id_length, app_id_len_bytes) = read_length(tbs, q + 1);
     let app_id_offset = q + 1 + app_id_len_bytes;
     assert(app_id_offset + app_id_length <= TBS_MAX_LEN, "App ID exceeds certificate bounds");
     assert(app_id_length <= APP_ID_MAX_LEN, "App ID length exceeds maximum allowed length");
@@ -168,11 +163,11 @@ pub fn get_app_id_from_credential_tbs<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: 
 /// Reads the serial number of a certificate from its TBS, as an integer. Serials are at most
 /// 20 octets (RFC 5280), plus a leading zero when the top bit is set, so they fit in a Field.
 pub fn get_tbs_serial_number<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> Field {
-    let mut p = expect_enter(tbs, 0, 0x30);
+    let mut p = der::expect(tbs, 0, der::SEQUENCE).1;
     if tbs[p] == 0xA0 {
         p = skip_element(tbs, p);
     }
-    assert(tbs[p] == 0x02, "serialNumber INTEGER not found");
+    assert(tbs[p] == der::INTEGER, "serialNumber INTEGER not found");
     let len = tbs[p + 1] as u32;
     assert((len >= 1) & (len <= 21), "serialNumber too long");
     assert((len < 21) | (tbs[p + 2] == 0), "serialNumber too long");
@@ -218,8 +213,7 @@ pub fn get_key_origin_from_credential_tbs<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MA
                 & (tbs[oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 2] == 0x3E)
                 // The length should be 3 bytes (the tag of an integer, length of the integer, and the integer itself)
                 & (tbs[oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 3] == 0x03)
-                // The integer tag is 0x02
-                & (tbs[oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 4] == 0x02)
+                & (tbs[oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 4] == der::INTEGER)
                 // The integer should only be 1 byte as it's a small enum
                 & (tbs[oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 5] == 0x01) {
                 key_origin_offset = oid_offset + OID_ANDROID_KEY_ATTESTATION.len() + i + 6;
