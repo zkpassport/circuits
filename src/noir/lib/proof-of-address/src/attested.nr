@@ -1,4 +1,7 @@
-use crate::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
+use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
+
+/// The longest address client data: a 64-byte app version and two SHA-512 digests
+pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 
 /// What a device attests about an address: the ZKPassportAppAttest client data of the address
 /// type, whose data is the `[2] AddressAttestation` alternative
@@ -134,8 +137,7 @@ fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u
 }
 
 mod tests {
-    use crate::address::parse_address_client_data;
-    use crate::constants::ADDRESS_CLIENT_DATA_MAX_LEN;
+    use crate::attested::{ADDRESS_CLIENT_DATA_MAX_LEN, parse_address_client_data};
 
     // From the utils package's encodeAddressClientData: a document address with a SHA-256 identity
     // DG2 hash, and a self-declared one with a SHA-1 identity hash and a SHA-512 second portrait
