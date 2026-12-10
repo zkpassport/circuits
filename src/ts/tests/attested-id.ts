@@ -162,7 +162,7 @@ export const ATTESTATION_TYPE_ADDRESS = 3
 export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
 
 /**
- * Address client data, as the facematch lib's parse_address_client_data reads it: the [2]
+ * Address client data, as proof_of_address::attested::parse_address_client_data reads it: the [2]
  * AddressAttestation alternative with the tier (2 or 3), the address statement digest, the
  * identity's DG2 hash, and the second document's portrait hash when one supplied the address
  */
