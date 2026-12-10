@@ -13,7 +13,8 @@ pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 pub global PLATFORM_IOS: u16 = 0;
 pub global PLATFORM_ANDROID: u16 = 1;
 
-/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
+/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`. A context-specific
+/// tag byte is 0x80 for the class, plus 0x20 for a constructed element, plus the tag number.
 global ADDRESS_ATTESTATION_TAG: u8 = 0xa2;
 /// The `[0]` tag of the optional `secondDocument`
 global SECOND_DOCUMENT_TAG: u8 = 0xa0;
