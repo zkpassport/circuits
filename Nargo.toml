@@ -24,6 +24,8 @@ members = [
     "src/noir/bin/facematch/ios/evm",
     "src/noir/bin/attested_id/ios/standard",
     "src/noir/bin/attested_id/ios/evm",
+    "src/noir/bin/address/attested/ios/standard",
+    "src/noir/bin/address/attested/ios/evm",
     "src/noir/bin/aadhaar/standard",
     "src/noir/bin/oprf-auth",
     "src/noir/bin/sig-check/dsc/tbs_700/ecdsa/nist/p192/sha1",

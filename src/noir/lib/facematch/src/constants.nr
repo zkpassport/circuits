@@ -22,3 +22,6 @@ pub global ATTESTATION_KEY_TYPE_GOOGLE: u8 = 2;
 // ID whose digest the device computed itself. Kept apart so one can never stand for the other.
 pub global ATTESTATION_TYPE_FACE_MATCH: u8 = 1;
 pub global ATTESTATION_TYPE_ATTESTED_ID: u8 = 2;
+// An address read from a document or declared by the user, in its own client data: its own
+// AttestationData alternative ([2]) and size limit, with no face match fields
+pub global ATTESTATION_TYPE_ADDRESS: u8 = 3;

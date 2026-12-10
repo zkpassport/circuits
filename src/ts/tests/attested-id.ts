@@ -158,6 +158,45 @@ export function buildClientData(opts: {
   return seq(int(1), utf8("1.0.0"), enumerated(attestationType), tlv(0xa1, faceMatch))
 }
 
+export const ATTESTATION_TYPE_ADDRESS = 3
+export const ADDRESS_CLIENT_DATA_MAX_LEN = 288
+
+/**
+ * Address client data, as proof_of_address::attested::parse_address_client_data reads it: the [2]
+ * AddressAttestation alternative with the tier (2 or 3), the address statement digest, the
+ * identity's DG2 hash, and the second document's portrait hash when one supplied the address
+ */
+export function buildAddressClientData(opts: {
+  tier: number
+  statementDigest: Uint8Array
+  identityDg2Hash: Uint8Array
+  identityDg2HashOid?: string
+  secondPortraitHash?: Uint8Array
+  secondDocumentMode?: number
+}): Uint8Array {
+  const digestInfo = (digest: Uint8Array, oidHex = OID_SHA256) =>
+    seq(seq(oid(oidHex)), octets(digest))
+
+  const attestation = seq(
+    enumerated(opts.tier),
+    octets(opts.statementDigest),
+    digestInfo(opts.identityDg2Hash, opts.identityDg2HashOid),
+    ...(opts.secondPortraitHash
+      ? [
+          tlv(
+            0xa0,
+            seq(
+              digestInfo(opts.secondPortraitHash),
+              enumerated(opts.secondDocumentMode ?? FACEMATCH_MODE_STRICT),
+            ),
+          ),
+        ]
+      : []),
+  )
+
+  return seq(int(1), utf8("1.6.5"), enumerated(ATTESTATION_TYPE_ADDRESS), tlv(0xa2, attestation))
+}
+
 /** The client data hash both platforms bind: the packed Poseidon2 hash, as 32 BE bytes */
 export async function getClientDataHash(clientData: Uint8Array): Promise<Uint8Array> {
   const hash = await packLeBytesAndHashPoseidon2(clientData)
@@ -396,12 +435,25 @@ export async function buildIosAttestedIdInputs(
     attestedAt?: number
   },
 ) {
+  const { clientData, inputs } = attestedIdBaseInputs(opts)
+  const attestation = await buildIosAppAttestation(clientData, CLIENT_DATA_MAX_LEN, opts)
+  return { ...attestation, inputs: { ...inputs, ...attestation.inputs } }
+}
+
+/**
+ * A synthetic App Attest attestation of client data in the production environment: the chain,
+ * auth data and padded client data an iOS attestation circuit takes
+ */
+export async function buildIosAppAttestation(
+  clientData: Uint8Array,
+  clientDataMaxLen: number,
+  opts: { appId?: string; credentialAppId?: string; attestedAt?: number },
+) {
   const attestedAt = opts.attestedAt ?? Math.floor(Date.now() / 1000)
   const appId = opts.appId ?? IOS_APP_ID
   const root = Key.p384("ios root")
   const intermediate = Key.p384("ios intermediate")
   const credential = Key.p256("ios credential")
-  const { clientData, inputs } = attestedIdBaseInputs(opts)
 
   const credentialId = sha256(credential.publicKey)
   const coseKey = concat(
@@ -451,7 +503,6 @@ export async function buildIosAttestedIdInputs(
     // What the circuit outputs: the start of the notBefore day
     attestedDate: attestedAt - (attestedAt % 86400),
     inputs: {
-      ...inputs,
       root_key: Array.from(root.publicKey),
       intermediate_key: Array.from(intermediate.publicKey),
       intermediate_tbs: pad(intermediateTbs, 500),
@@ -459,7 +510,7 @@ export async function buildIosAttestedIdInputs(
       credential_tbs: pad(credentialTbs, CREDENTIAL_TBS_MAX_LEN),
       credential_sig: Array.from(intermediate.sign(sha256(credentialTbs))),
       auth_data: pad(authData, AUTH_DATA_MAX_LEN),
-      client_data: pad(clientData, CLIENT_DATA_MAX_LEN),
+      client_data: pad(clientData, clientDataMaxLen),
       environment: 1,
       app_id: pad(enc(appId), APP_ID_MAX_LEN),
     },

@@ -1,0 +1,186 @@
+use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
+use utils::der;
+
+/// The longest address client data: a 64-byte app version and two SHA-512 digests, the hash of
+/// the ID's DG2 and the hash of the second document's portrait
+pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
+
+/// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
+global ADDRESS_ATTESTATION_TAG: u8 = der::context_tag(2);
+/// The `[0]` tag of the optional `secondDocument`
+global SECOND_DOCUMENT_TAG: u8 = der::context_tag(0);
+
+/// What a device attests about an address: the ZKPassportAppAttest client data of the address
+/// type, whose data is the `[2] AddressAttestation` alternative
+pub struct AddressAttestation {
+    /// The verification tier: 2 for a document the device read, 3 for a self-declared address
+    pub tier: u8,
+    /// SHA-256 of the address statement, as `address_statement_digest` computes it
+    pub statement_digest: [u8; 32],
+    pub identity_dg2_hash: [u8; 64],
+    pub identity_dg2_hash_len: u32,
+    /// Whether a second document supplied the address, matched to the face by a strict face match
+    pub has_second_document: bool,
+}
+
+/// Parses address client data, every element checked against the schema:
+///
+/// ```asn
+/// ZKPassportAppAttest ::= SEQUENCE {
+///   version          INTEGER (1),
+///   appVersion       UTF8String,
+///   attestationType  AttestationType,  -- address(3)
+///   attestationData  [2] EXPLICIT AddressAttestation
+/// }
+/// AddressAttestation ::= SEQUENCE {
+///   tier             VerificationTier, -- deviceAttested(2) | selfDeclared(3)
+///   addressDigest    OCTET STRING (SIZE(32)),
+///   identityDg2Hash  DigestInfo,
+///   secondDocument   [0] SEQUENCE { portraitHash DigestInfo, mode FaceMatchMode } OPTIONAL
+/// }
+/// ```
+pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAttestation {
+    let (top_len, mut offset) = der::expect(client_data, 0, der::SEQUENCE);
+    let end = offset + top_len;
+    assert(end <= N, "Client data exceeds its buffer");
+
+    let (version_len, version_offset) = der::expect(client_data, offset, der::INTEGER);
+    assert((version_len == 1) & (client_data[version_offset] == 1), "Unknown client data version");
+
+    let (app_version_len, app_version_offset) =
+        der::expect(client_data, version_offset + 1, der::UTF8_STRING);
+    offset = app_version_offset + app_version_len;
+
+    let (type_len, type_offset) = der::expect(client_data, offset, der::ENUMERATED);
+    assert(
+        (type_len == 1) & (client_data[type_offset] == ATTESTATION_TYPE_ADDRESS),
+        "Attestation is not for an address",
+    );
+
+    let (choice_len, choice_offset) =
+        der::expect(client_data, type_offset + 1, ADDRESS_ATTESTATION_TAG);
+    assert(choice_offset + choice_len == end, "Trailing data after the address attestation");
+    let (sequence_len, sequence_offset) = der::expect(client_data, choice_offset, der::SEQUENCE);
+    assert(sequence_offset + sequence_len == end, "Malformed address attestation");
+
+    let (tier_len, tier_offset) = der::expect(client_data, sequence_offset, der::ENUMERATED);
+    assert(tier_len == 1, "Malformed tier");
+    let tier = client_data[tier_offset];
+
+    let (digest_len, digest_offset) = der::expect(client_data, tier_offset + 1, der::OCTET_STRING);
+    assert(digest_len == 32, "The address digest must be SHA-256");
+    let mut statement_digest = [0 as u8; 32];
+    for i in 0..32 {
+        statement_digest[i] = client_data[digest_offset + i];
+    }
+
+    let (identity_dg2_hash, identity_dg2_hash_len, after_identity) =
+        der::read_digest_info(client_data, digest_offset + 32);
+    assert(after_identity <= end, "Malformed address attestation");
+
+    let has_second_document = after_identity < end;
+    if has_second_document {
+        let (match_len, match_offset) =
+            der::expect(client_data, after_identity, SECOND_DOCUMENT_TAG);
+        assert(match_offset + match_len == end, "Malformed second document match");
+        let (inner_len, inner_offset) = der::expect(client_data, match_offset, der::SEQUENCE);
+        assert(inner_offset + inner_len == end, "Malformed second document match");
+
+        let (_, _, after_hash) = der::read_digest_info(client_data, inner_offset);
+        let (mode_len, mode_offset) = der::expect(client_data, after_hash, der::ENUMERATED);
+        assert(
+            (mode_len == 1) & (client_data[mode_offset] == FACEMATCH_MODE_STRICT),
+            "A second document needs a strict face match",
+        );
+        assert(mode_offset + 1 == end, "Malformed second document match");
+    }
+
+    AddressAttestation {
+        tier,
+        statement_digest,
+        identity_dg2_hash,
+        identity_dg2_hash_len,
+        has_second_document,
+    }
+}
+
+mod tests {
+    use crate::attested::{ADDRESS_CLIENT_DATA_MAX_LEN, parse_address_client_data};
+
+    // From the utils package's encodeAddressClientData: a document address with a SHA-256 identity
+    // DG2 hash, and a self-declared one with a SHA-1 identity hash and a SHA-512 second portrait
+    global DOCUMENT: [u8; 105] = [
+        48, 103, 2, 1, 1, 12, 5, 49, 46, 54, 46, 53, 10, 1, 3, 162, 88, 48, 86, 10, 1, 2, 4, 32,
+        100, 169, 143, 121, 220, 178, 197, 61, 140, 105, 174, 235, 210, 102, 26, 177, 14, 203, 38,
+        118, 222, 173, 18, 47, 12, 22, 96, 221, 203, 212, 185, 72, 48, 47, 48, 11, 6, 9, 96, 134,
+        72, 1, 101, 3, 4, 2, 1, 4, 32, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+        7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    ];
+    global SELF_DECLARED: [u8; 180] = [
+        48, 129, 177, 2, 1, 1, 12, 5, 49, 46, 54, 46, 53, 10, 1, 3, 162, 129, 161, 48, 129, 158, 10,
+        1, 3, 4, 32, 133, 46, 196, 46, 245, 172, 224, 81, 81, 15, 50, 101, 92, 157, 162, 155, 149,
+        235, 87, 240, 102, 74, 92, 168, 237, 21, 152, 168, 229, 19, 58, 186, 48, 31, 48, 7, 6, 5,
+        43, 14, 3, 2, 26, 4, 20, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 160,
+        86, 48, 84, 48, 79, 48, 11, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 3, 4, 64, 8, 8, 8, 8, 8, 8,
+        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
+        8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 10, 1, 2,
+    ];
+
+    fn padded<let N: u32>(bytes: [u8; N]) -> [u8; ADDRESS_CLIENT_DATA_MAX_LEN] {
+        let mut out = [0 as u8; ADDRESS_CLIENT_DATA_MAX_LEN];
+        for i in 0..N {
+            out[i] = bytes[i];
+        }
+
+        out
+    }
+
+    #[test]
+    fn test_document_address() {
+        let parsed = parse_address_client_data(padded(DOCUMENT));
+
+        assert_eq(parsed.tier, 2);
+        assert_eq(
+            parsed.statement_digest,
+            [
+                100, 169, 143, 121, 220, 178, 197, 61, 140, 105, 174, 235, 210, 102, 26, 177, 14,
+                203, 38, 118, 222, 173, 18, 47, 12, 22, 96, 221, 203, 212, 185, 72,
+            ],
+        );
+        assert_eq(parsed.identity_dg2_hash_len, 32);
+        assert_eq(parsed.identity_dg2_hash[31], 7);
+        assert_eq(parsed.identity_dg2_hash[32], 0);
+        assert(!parsed.has_second_document);
+    }
+
+    #[test]
+    fn test_self_declared_address_from_a_second_document() {
+        let parsed = parse_address_client_data(padded(SELF_DECLARED));
+
+        assert_eq(parsed.tier, 3);
+        assert_eq(parsed.statement_digest[0], 0x85);
+        assert_eq(parsed.identity_dg2_hash_len, 20);
+        assert(parsed.has_second_document);
+    }
+
+    #[test(should_fail_with = "Attestation is not for an address")]
+    fn test_face_match_type_fails() {
+        let mut data = padded(DOCUMENT);
+        data[14] = 2;
+        let _ = parse_address_client_data(data);
+    }
+
+    #[test(should_fail_with = "A second document needs a strict face match")]
+    fn test_regular_mode_second_document_fails() {
+        let mut data = padded(SELF_DECLARED);
+        data[179] = 1;
+        let _ = parse_address_client_data(data);
+    }
+
+    #[test(should_fail_with = "The address digest must be SHA-256")]
+    fn test_short_digest_fails() {
+        let mut data = padded(DOCUMENT);
+        data[23] = 31;
+        let _ = parse_address_client_data(data);
+    }
+}
