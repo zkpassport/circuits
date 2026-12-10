@@ -518,12 +518,12 @@ use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs
 use facematch::{
     android::{get_app_id_from_credential_tbs, constants::INTEGRITY_TOKEN_MAX_LENGTH, token::{is_integrity_token_fresh, verify_integrity_token, verify_nonce, verify_integrity_token_signature, parse_integrity_token}, get_tbs_serial_number, revocation::{assert_serial_not_revoked, RevocationProof}}, calculate_attestation_registry_leaf,
     get_client_data_hash, prepare_client_data_hash_for_signature, ${address ? "" : "get_facematch_mode_from_client_data, "}get_tbs_hash_sha256,
-    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : address ? "address::{check_address_attestation, PLATFORM_ANDROID}" : "verify_dg2_hash_in_client_data"}
+    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : address ? "" : "verify_dg2_hash_in_client_data"}
 };
 use facematch::constants::{
-    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "ADDRESS_CLIENT_DATA_MAX_LEN" : "CLIENT_DATA_MAX_LEN"}, CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
+    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "" : "CLIENT_DATA_MAX_LEN,"} CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
 };
-${address ? `use proof_of_address::{AddressCore, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
+${address ? `use proof_of_address::{AddressCore, attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_ANDROID}, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};

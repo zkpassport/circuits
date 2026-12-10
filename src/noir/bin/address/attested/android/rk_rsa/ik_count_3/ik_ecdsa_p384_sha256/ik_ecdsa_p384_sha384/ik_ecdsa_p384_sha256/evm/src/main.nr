@@ -6,7 +6,6 @@ use commitment::nullify;
 use data_check_expiry::check_expiry_from_date;
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
 use facematch::{
-    address::{check_address_attestation, PLATFORM_ANDROID},
     android::{
         constants::INTEGRITY_TOKEN_MAX_LENGTH,
         get_app_id_from_credential_tbs,
@@ -23,12 +22,13 @@ use facematch::{
     get_tbs_hash_sha384,
     prepare_client_data_hash_for_signature,
 };
-use facematch::constants::{
-    ADDRESS_CLIENT_DATA_MAX_LEN, APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE,
-    CREDENTIAL_TBS_MAX_LEN,
-};
+use facematch::constants::{APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, CREDENTIAL_TBS_MAX_LEN};
 use proof_of_address::{
-    AddressCore, attested_anchors, calculate_param_commitment_sha2, committed_inputs,
+    AddressCore,
+    attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_ANDROID},
+    attested_anchors,
+    calculate_param_commitment_sha2,
+    committed_inputs,
 };
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;

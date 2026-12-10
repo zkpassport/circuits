@@ -6,7 +6,6 @@ use sha512::sha384;
 use sig_check_ecdsa::verify_nist_p384;
 use utils::{check_zero_padding, poseidon2_hash_packed, unsafe_get_asn1_element_length};
 
-pub mod address;
 pub mod android;
 pub mod ios;
 pub mod constants;
