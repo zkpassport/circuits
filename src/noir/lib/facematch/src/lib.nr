@@ -4,7 +4,7 @@ use date::Date;
 use sha256;
 use sha512::sha384;
 use sig_check_ecdsa::verify_nist_p384;
-use utils::{check_zero_padding, poseidon2_hash_packed, unsafe_get_asn1_element_length};
+use utils::{check_zero_padding, der, poseidon2_hash_packed, unsafe_get_asn1_element_length};
 
 pub mod android;
 pub mod ios;
@@ -29,7 +29,7 @@ pub fn get_tbs_not_before_date<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> 
     for i in 0..(TBS_MAX_LEN - MAX_VALIDITY_SEQ_SIZE) {
         if !found_validity {
             // Look for UTCTime validity sequence: 0x30 0x1e (SEQUENCE, length 30)
-            if (tbs[i] == 0x30) & (tbs[i + 1] == 0x1e) {
+            if (tbs[i] == der::SEQUENCE) & (tbs[i + 1] == 0x1e) {
                 // Look for UTCTime pattern right after: 0x17 0x0d
                 if (tbs[i + 2] == 0x17) & (tbs[i + 3] == 0x0d) {
                     validity_offset = i + 4; // Skip SEQUENCE header and UTCTime header
@@ -38,7 +38,7 @@ pub fn get_tbs_not_before_date<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> 
                 }
             }
             // Look for GeneralizedTime validity sequence: 0x30 0x22 (SEQUENCE, length 34)
-            else if (tbs[i] == 0x30) & (tbs[i + 1] == 0x22) {
+            else if (tbs[i] == der::SEQUENCE) & (tbs[i + 1] == 0x22) {
                 // Look for GeneralizedTime pattern right after: 0x18 0x0f
                 if (tbs[i + 2] == 0x18) & (tbs[i + 3] == 0x0f) {
                     validity_offset = i + 4; // Skip SEQUENCE header and GeneralizedTime header
@@ -117,7 +117,7 @@ fn parse_dg2_hash_from_client_data<let CLIENT_DATA_LEN: u32>(
     client_data: [u8; CLIENT_DATA_LEN],
 ) -> ([u8; 64], u32, u8, u32) {
     // Parse the top-level SEQUENCE (ZKPassportAppAttest)
-    assert(client_data[0] == 0x30, "Expected SEQUENCE tag for ZKPassportAppAttest");
+    assert(client_data[0] == der::SEQUENCE, "Expected SEQUENCE tag for ZKPassportAppAttest");
     let mut offset = 1; // Start after the SEQUENCE tag
     // Handle length encoding (short or long form)
     if (client_data[offset] & 0x80) == 0 {
@@ -129,17 +129,17 @@ fn parse_dg2_hash_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1 + length_bytes; // skip length indicator + length bytes
     }
     // Skip version (INTEGER)
-    assert(client_data[offset] == 0x02, "Expected INTEGER tag for version");
+    assert(client_data[offset] == der::INTEGER, "Expected INTEGER tag for version");
     offset += 1; // tag
     let version_len = client_data[offset] as u32;
     offset += 1 + version_len; // length + content
     // Skip appVersion (UTF8String)
-    assert(client_data[offset] == 0x0c, "Expected UTF8String tag for appVersion");
+    assert(client_data[offset] == der::UTF8_STRING, "Expected UTF8String tag for appVersion");
     offset += 1; // tag
     let app_version_len = client_data[offset] as u32;
     offset += 1 + app_version_len; // length + content
     // attestationType (ENUMERATED), read for the caller to check
-    assert(client_data[offset] == 0x0a, "Expected ENUMERATED tag for attestationType");
+    assert(client_data[offset] == der::ENUMERATED, "Expected ENUMERATED tag for attestationType");
     offset += 1; // tag
     let attest_type_len = client_data[offset] as u32;
     let attestation_type = client_data[offset + 1];
@@ -155,7 +155,7 @@ fn parse_dg2_hash_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1; // short form length
     }
     // Parse FaceMatchAttestation SEQUENCE
-    assert(client_data[offset] == 0x30, "Expected SEQUENCE tag for FaceMatchAttestation");
+    assert(client_data[offset] == der::SEQUENCE, "Expected SEQUENCE tag for FaceMatchAttestation");
     offset += 1; // tag
     // Handle long form length for FaceMatchAttestation
     if (client_data[offset] & 0x80) != 0 {
@@ -165,21 +165,21 @@ fn parse_dg2_hash_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1; // short form length
     }
     // Skip mode (ENUMERATED)
-    assert(client_data[offset] == 0x0a, "Expected ENUMERATED tag for mode");
+    assert(client_data[offset] == der::ENUMERATED, "Expected ENUMERATED tag for mode");
     offset += 1; // tag
     let mode_len = client_data[offset] as u32;
     offset += 1 + mode_len; // length + content
     // Parse dg2Hash (DigestInfo SEQUENCE)
-    assert(client_data[offset] == 0x30, "Expected SEQUENCE tag for DigestInfo");
+    assert(client_data[offset] == der::SEQUENCE, "Expected SEQUENCE tag for DigestInfo");
     offset += 1; // tag
     offset += 1; // skip length (we don't need it)
     // Skip AlgorithmIdentifier SEQUENCE
-    assert(client_data[offset] == 0x30, "Expected SEQUENCE tag for AlgorithmIdentifier");
+    assert(client_data[offset] == der::SEQUENCE, "Expected SEQUENCE tag for AlgorithmIdentifier");
     offset += 1; // tag
     let algo_id_len = client_data[offset] as u32;
     offset += 1 + algo_id_len; // length + content
     // Extract digest OCTET STRING
-    assert(client_data[offset] == 0x04, "Expected OCTET STRING tag for digest");
+    assert(client_data[offset] == der::OCTET_STRING, "Expected OCTET STRING tag for digest");
     offset += 1; // tag
     let dg2_hash_len = client_data[offset] as u32;
     offset += 1; // length
@@ -220,7 +220,7 @@ pub fn get_facematch_mode_from_client_data<let CLIENT_DATA_LEN: u32>(
     client_data: [u8; CLIENT_DATA_LEN],
 ) -> u8 {
     // Parse the top-level SEQUENCE (ZKPassportAppAttest)
-    assert(client_data[0] == 0x30, "Expected SEQUENCE tag for ZKPassportAppAttest");
+    assert(client_data[0] == der::SEQUENCE, "Expected SEQUENCE tag for ZKPassportAppAttest");
     let mut offset = 1; // Start after the SEQUENCE tag
     // Handle length encoding (short or long form)
     if (client_data[offset] & 0x80) == 0 {
@@ -232,17 +232,17 @@ pub fn get_facematch_mode_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1 + length_bytes; // skip length indicator + length bytes
     }
     // Skip version (INTEGER)
-    assert(client_data[offset] == 0x02, "Expected INTEGER tag for version");
+    assert(client_data[offset] == der::INTEGER, "Expected INTEGER tag for version");
     offset += 1; // tag
     let version_len = client_data[offset] as u32;
     offset += 1 + version_len; // length + content
     // Skip appVersion (UTF8String)
-    assert(client_data[offset] == 0x0c, "Expected UTF8String tag for appVersion");
+    assert(client_data[offset] == der::UTF8_STRING, "Expected UTF8String tag for appVersion");
     offset += 1; // tag
     let app_version_len = client_data[offset] as u32;
     offset += 1 + app_version_len; // length + content
     // Skip attestationType (ENUMERATED)
-    assert(client_data[offset] == 0x0a, "Expected ENUMERATED tag for attestationType");
+    assert(client_data[offset] == der::ENUMERATED, "Expected ENUMERATED tag for attestationType");
     offset += 1; // tag
     let attest_type_len = client_data[offset] as u32;
     offset += 1 + attest_type_len; // length + content
@@ -257,7 +257,7 @@ pub fn get_facematch_mode_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1; // short form length
     }
     // Parse FaceMatchAttestation SEQUENCE
-    assert(client_data[offset] == 0x30, "Expected SEQUENCE tag for FaceMatchAttestation");
+    assert(client_data[offset] == der::SEQUENCE, "Expected SEQUENCE tag for FaceMatchAttestation");
     offset += 1; // tag
     // Handle long form length for FaceMatchAttestation
     if (client_data[offset] & 0x80) != 0 {
@@ -267,7 +267,7 @@ pub fn get_facematch_mode_from_client_data<let CLIENT_DATA_LEN: u32>(
         offset += 1; // short form length
     }
     // Extract mode (ENUMERATED)
-    assert(client_data[offset] == 0x0a, "Expected ENUMERATED tag for mode");
+    assert(client_data[offset] == der::ENUMERATED, "Expected ENUMERATED tag for mode");
     offset += 1; // tag
     offset += 1; // length
     // Extract the mode value
