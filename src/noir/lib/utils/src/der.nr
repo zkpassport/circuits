@@ -1,5 +1,9 @@
 // DER, the encoding of X.509 certificates and of the attestations phones sign. Each element is a
-// tag byte, a length, then the content.
+// tag byte, a length, then the content. A tag byte holds the tag's class in its top two bits, whether
+// the element contains other elements, then the tag number.
+
+pub global CONTEXT_SPECIFIC: u8 = 0x80;
+pub global CONSTRUCTED: u8 = 0x20;
 
 pub global INTEGER: u8 = 0x02;
 pub global BIT_STRING: u8 = 0x03;
@@ -8,8 +12,13 @@ pub global NULL: u8 = 0x05;
 pub global OBJECT_IDENTIFIER: u8 = 0x06;
 pub global ENUMERATED: u8 = 0x0a;
 pub global UTF8_STRING: u8 = 0x0c;
-pub global SEQUENCE: u8 = 0x30;
-pub global SET: u8 = 0x31;
+pub global SEQUENCE: u8 = CONSTRUCTED | 0x10;
+pub global SET: u8 = CONSTRUCTED | 0x11;
+
+/// The tag byte of a constructed `[number]` element in a schema
+pub fn context_tag(number: u8) -> u8 {
+    CONTEXT_SPECIFIC | CONSTRUCTED | number
+}
 
 /// Checks that the element at `offset` has a one-byte `tag`. Returns its content length and the
 /// offset where its content starts.
@@ -50,7 +59,15 @@ pub fn read_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
 }
 
 mod tests {
-    use super::{expect, read_length, SEQUENCE};
+    use super::{context_tag, expect, read_length, SEQUENCE, SET};
+
+    #[test]
+    fn test_tags_have_their_der_values() {
+        assert_eq(SEQUENCE, 0x30);
+        assert_eq(SET, 0x31);
+        assert_eq(context_tag(0), 0xa0);
+        assert_eq(context_tag(2), 0xa2);
+    }
 
     #[test]
     fn test_expect_returns_the_content() {
