@@ -28,6 +28,32 @@ pub fn expect<let N: u32>(data: [u8; N], offset: u32, tag: u8) -> (u32, u32) {
     (content_len, offset + 1 + consumed)
 }
 
+/// Reads a DigestInfo: SEQUENCE { AlgorithmIdentifier, OCTET STRING }. Returns the digest padded
+/// to 64 bytes, its length (SHA-1 to SHA-512) and the offset after the DigestInfo.
+pub fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u32) {
+    let (info_len, info_offset) = expect(data, offset, SEQUENCE);
+    let (algorithm_len, algorithm_offset) = expect(data, info_offset, SEQUENCE);
+    let (digest_len, digest_offset) = expect(data, algorithm_offset + algorithm_len, OCTET_STRING);
+    assert(
+        (digest_len == 20)
+            | (digest_len == 28)
+            | (digest_len == 32)
+            | (digest_len == 48)
+            | (digest_len == 64),
+        "Invalid digest length",
+    );
+    assert(digest_offset + digest_len == info_offset + info_len, "Malformed DigestInfo");
+
+    let mut digest = [0 as u8; 64];
+    for i in 0..64 {
+        if i < digest_len {
+            digest[i] = data[digest_offset + i];
+        }
+    }
+
+    (digest, digest_len, digest_offset + digest_len)
+}
+
 /// Read a DER length field whose first octet is at `data[pos]`.
 ///
 /// Returns `(content_length, length_octets_consumed)` where the consumed count covers
@@ -59,7 +85,7 @@ pub fn read_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
 }
 
 mod tests {
-    use super::{context_tag, expect, read_length, SEQUENCE, SET};
+    use super::{context_tag, expect, read_digest_info, read_length, SEQUENCE, SET};
 
     #[test]
     fn test_tags_have_their_der_values() {
@@ -67,6 +93,24 @@ mod tests {
         assert_eq(SET, 0x31);
         assert_eq(context_tag(0), 0xa0);
         assert_eq(context_tag(2), 0xa2);
+    }
+
+    #[test]
+    fn test_read_digest_info_returns_the_padded_digest() {
+        // SEQUENCE { SEQUENCE { OID sha256 }, OCTET STRING (32 bytes of 0x11) }
+        let mut data = [0x11 as u8; 49];
+        let head = [
+            0x30, 0x2f, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+            0x01, 0x04, 0x20,
+        ];
+        for i in 0..17 {
+            data[i] = head[i];
+        }
+        let (digest, digest_len, end) = read_digest_info(data, 0);
+        assert_eq(digest_len, 32);
+        assert_eq(end, 49);
+        assert_eq(digest[31], 0x11);
+        assert_eq(digest[32], 0);
     }
 
     #[test]
