@@ -11,8 +11,6 @@ pub struct AddressAttestation {
     pub identity_dg2_hash_len: u32,
     /// Whether a second document supplied the address, matched to the face by a strict face match
     pub has_second_document: bool,
-    pub second_portrait_hash: [u8; 64],
-    pub second_portrait_hash_len: u32,
 }
 
 /// Parses address client data, every element checked against the schema:
@@ -70,24 +68,19 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
     assert(after_identity <= end, "Malformed address attestation");
 
     let has_second_document = after_identity < end;
-    let mut second_portrait_hash = [0 as u8; 64];
-    let mut second_portrait_hash_len = 0;
     if has_second_document {
         let (match_len, match_offset) = expect_element(client_data, after_identity, 0xa0);
         assert(match_offset + match_len == end, "Malformed second document match");
         let (inner_len, inner_offset) = expect_element(client_data, match_offset, 0x30);
         assert(inner_offset + inner_len == end, "Malformed second document match");
 
-        let (hash, hash_len, after_hash) = read_digest_info(client_data, inner_offset);
+        let (_, _, after_hash) = read_digest_info(client_data, inner_offset);
         let (mode_len, mode_offset) = expect_element(client_data, after_hash, 0x0a);
         assert(
             (mode_len == 1) & (client_data[mode_offset] == FACEMATCH_MODE_STRICT),
             "A second document needs a strict face match",
         );
         assert(mode_offset + 1 == end, "Malformed second document match");
-
-        second_portrait_hash = hash;
-        second_portrait_hash_len = hash_len;
     }
 
     AddressAttestation {
@@ -96,8 +89,6 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
         identity_dg2_hash,
         identity_dg2_hash_len,
         has_second_document,
-        second_portrait_hash,
-        second_portrait_hash_len,
     }
 }
 
@@ -200,8 +191,6 @@ mod tests {
         assert_eq(parsed.statement_digest[0], 0x85);
         assert_eq(parsed.identity_dg2_hash_len, 20);
         assert(parsed.has_second_document);
-        assert_eq(parsed.second_portrait_hash_len, 64);
-        assert_eq(parsed.second_portrait_hash[63], 8);
     }
 
     #[test(should_fail_with = "Attestation is not for an address")]
