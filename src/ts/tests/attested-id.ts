@@ -18,7 +18,6 @@ export const CLIENT_DATA_MAX_LEN = 169
 const AUTH_DATA_MAX_LEN = 384
 const CREDENTIAL_TBS_MAX_LEN = 1000
 const APP_ID_MAX_LEN = 100
-const BOOT_KEY_ALLOWLIST_DEPTH = 8
 const ATTESTATION_KEY_TYPE_APPLE = 1
 const ATTESTATION_KEY_TYPE_GOOGLE = 2
 const PROOF_TYPE_FACEMATCH = 10n
@@ -243,43 +242,112 @@ export async function calculateAttestedIdCommitment(
 
 const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
 
-/**
- * The revocation tree with no revoked serials, and the proof that any serial between its two
- * sentinels is absent, as the Android circuits' `assert_serial_not_revoked` takes it
- */
-export async function getEmptyRevocationTree() {
-  const empty = [0n]
-  for (let level = 1; level < REVOCATION_TREE_DEPTH; level++) {
-    empty.push(await poseidon2HashAsync([empty[level - 1], empty[level - 1]]))
+// Leaf types of the tree the attestation revocation registry publishes
+export const ANDROID_LEAF_REVOKED_SERIAL = 1n
+export const ANDROID_LEAF_VERIFIED_BOOT_KEY = 2n
+export const ANDROID_LEAF_APP_SIGNER_PRODUCTION = 3n
+export const ANDROID_LEAF_APP_SIGNER_DEVELOPMENT = 4n
+// What the Android circuits commit in the integrity slot of the parameter commitment
+export const ANDROID_INTEGRITY_PUBLIC_KEY_HASH =
+  8544227306600425492560068004835614964118871262589609739238120993689090208159n
+
+type AndroidTreeEntry = { type: bigint; value: bigint | Uint8Array }
+
+const androidTreeLeaf = async ({ type, value }: AndroidTreeEntry) =>
+  poseidon2HashAsync([
+    type,
+    typeof value === "bigint" ? value : await packLeBytesAndHashPoseidon2(value),
+  ])
+
+/** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
+export function getTbsSerialNumber(tbs: ArrayLike<number>): bigint {
+  const header = (offset: number) => {
+    const first = Number(tbs[offset + 1])
+    const lengthBytes = first < 0x80 ? 0 : first & 0x7f
+    let length = lengthBytes ? 0 : first
+    for (let i = 0; i < lengthBytes; i++) length = length * 256 + Number(tbs[offset + 2 + i])
+    return { content: offset + 2 + lengthBytes, length }
   }
-  let root = await poseidon2HashAsync([0n, REVOCATION_TREE_UPPER_SENTINEL])
-  for (let level = 1; level < REVOCATION_TREE_DEPTH; level++) {
-    root = await poseidon2HashAsync([root, empty[level]])
+  let offset = header(0).content
+  if (Number(tbs[offset]) === 0xa0) {
+    const version = header(offset)
+    offset = version.content + version.length
   }
-  const upper = empty.slice(1).map(toHex)
-  return {
-    root,
-    proof: {
-      left: {
-        leaf: toHex(0n),
-        leaf_index: toHex(0n),
-        sibling_path: [toHex(REVOCATION_TREE_UPPER_SENTINEL), ...upper],
-      },
-      right: {
-        leaf: toHex(REVOCATION_TREE_UPPER_SENTINEL),
-        leaf_index: toHex(1n),
-        sibling_path: [toHex(0n), ...upper],
-      },
-    },
-  }
+  const serial = header(offset)
+  let value = 0n
+  for (let i = 0; i < serial.length; i++) value = value * 256n + BigInt(tbs[serial.content + i])
+  return value
 }
 
-/** Revocation inputs of an Android circuit with `count` intermediates, against the empty tree */
-export async function getEmptyRevocationInputs(count: number) {
-  const { root, proof } = await getEmptyRevocationTree()
-  const inputs: Record<string, unknown> = { revocation_root: toHex(root) }
-  for (let i = 1; i <= count; i++) inputs[`intermediate_${i}_revocation_proof`] = proof
-  return inputs
+/**
+ * The ordered tree of revoked serials, accepted verified boot keys and accepted app signers the
+ * Android circuits check a device against, with the proofs they take
+ */
+export async function getAndroidTree(entries: AndroidTreeEntry[]) {
+  const typed = await Promise.all(entries.map(androidTreeLeaf))
+  const sorted = typed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const layers: bigint[][] = [[0n, ...sorted, REVOCATION_TREE_UPPER_SENTINEL]]
+  const empty = [0n]
+  for (let level = 0; level < REVOCATION_TREE_DEPTH; level++) {
+    const next: bigint[] = []
+    for (let i = 0; i < layers[level].length; i += 2) {
+      next.push(
+        await poseidon2HashAsync([layers[level][i], layers[level][i + 1] ?? empty[level]]),
+      )
+    }
+    layers.push(next)
+    empty.push(await poseidon2HashAsync([empty[level], empty[level]]))
+  }
+  const path = (index: number) =>
+    Array.from({ length: REVOCATION_TREE_DEPTH }, (_, level) =>
+      toHex(layers[level][(index >> level) ^ 1] ?? empty[level]),
+    )
+  const inclusion = (index: number) => ({
+    leaf: toHex(layers[0][index]),
+    leaf_index: toHex(BigInt(index)),
+    sibling_path: path(index),
+  })
+  const root = layers[REVOCATION_TREE_DEPTH][0]
+
+  return {
+    root,
+    /** Shows a certificate serial is not revoked */
+    absence: async (serial: bigint) => {
+      const leaf = await androidTreeLeaf({ type: ANDROID_LEAF_REVOKED_SERIAL, value: serial })
+      const right = layers[0].findIndex((other) => other > leaf)
+      return { left: inclusion(right - 1), right: inclusion(right) }
+    },
+    /** Where an entry sits in the tree; an entry that is not there gets index 0's path */
+    membership: async (entry: AndroidTreeEntry) => {
+      const index = Math.max(layers[0].indexOf(await androidTreeLeaf(entry)), 0)
+      return { index: toHex(BigInt(index)), path: path(index) }
+    },
+    /** The tree inputs of an Android circuit for a device's certificate chain, signer and OS */
+    inputs: async function (device: {
+      intermediateTbs: ArrayLike<number>[]
+      signer: AndroidTreeEntry
+      bootKey?: Uint8Array
+    }) {
+      const inputs: Record<string, unknown> = { revocation_root: toHex(root) }
+      for (const [i, tbs] of device.intermediateTbs.entries()) {
+        inputs[`intermediate_${i + 1}_revocation_proof`] = await this.absence(
+          getTbsSerialNumber(tbs),
+        )
+      }
+      const signer = await this.membership(device.signer)
+      const bootKey = await this.membership({
+        type: ANDROID_LEAF_VERIFIED_BOOT_KEY,
+        value: device.bootKey ?? new Uint8Array(32),
+      })
+      return {
+        ...inputs,
+        app_signer_index: signer.index,
+        app_signer_path: signer.path,
+        boot_key_index: bootKey.index,
+        boot_key_path: bootKey.path,
+      }
+    },
+  }
 }
 
 type FacematchParams = {
@@ -519,32 +587,6 @@ function androidKeyDescription(appId: string, createdAt: number, state: AndroidD
   )
 }
 
-/** The slot of the parameter commitment that names the boot key allowlist and the APK signer */
-export async function calculateHardwareIntegrityAnchor(
-  bootKeyAllowlistRoot: bigint,
-  signingDigest: Uint8Array,
-): Promise<bigint> {
-  return poseidon2HashAsync([bootKeyAllowlistRoot, await packLeBytesAndHashPoseidon2(signingDigest)])
-}
-
-/** A boot key allowlist holding one key at index 0, and that key's proof */
-export async function getBootKeyAllowlist(bootKey: Uint8Array) {
-  let root = await packLeBytesAndHashPoseidon2(bootKey)
-  for (let level = 0; level < BOOT_KEY_ALLOWLIST_DEPTH; level++) {
-    root = await poseidon2HashAsync([root, 0n])
-  }
-  return { root, inputs: getBootKeyInputs(root) }
-}
-
-/** Boot key inputs of an Android circuit; the index and path only matter for a self-signed OS */
-export function getBootKeyInputs(allowlistRoot = 0n) {
-  return {
-    boot_key_allowlist_root: toHex(allowlistRoot),
-    boot_key_index: toHex(0n),
-    boot_key_path: Array.from({ length: BOOT_KEY_ALLOWLIST_DEPTH }, () => toHex(0n)),
-  }
-}
-
 /**
  * Inputs for attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256: a P-384 root, one P-256
  * intermediate and a key attestation credential certificate reporting a locked device that
@@ -554,7 +596,9 @@ export async function buildAndroidAttestedIdInputs(
   opts: AttestationOptions & {
     currentDate: number
     device?: AndroidDeviceState
-    bootKeyAllowlistRoot?: bigint
+    // Verified boot keys the tree accepts for a user-installed OS
+    acceptedBootKeys?: Uint8Array[]
+    environment?: number
   },
 ) {
   const appId = opts.appId ?? ANDROID_APP_ID
@@ -584,21 +628,34 @@ export async function buildAndroidAttestedIdInputs(
 
   const clientDataHash = await getClientDataHash(clientData)
   const clientDataSig = credential.sign(sha256(clientDataHash))
-  const bootKeyAllowlistRoot = opts.bootKeyAllowlistRoot ?? 0n
+  const environment = opts.environment ?? 1
+  const signer = { type: ANDROID_LEAF_APP_SIGNER_PRODUCTION, value: ANDROID_SIGNING_DIGEST }
+  const tree = await getAndroidTree([
+    signer,
+    ...(opts.acceptedBootKeys ?? []).map((value) => ({
+      type: ANDROID_LEAF_VERIFIED_BOOT_KEY,
+      value,
+    })),
+  ])
 
-  const { root: revocationRoot } = await getEmptyRevocationTree()
   return {
     rootKey: root.publicKey,
     appId,
-    environment: 1,
-    integrityAnchor: await calculateHardwareIntegrityAnchor(
-      bootKeyAllowlistRoot,
-      ANDROID_SIGNING_DIGEST,
-    ),
-    revocationRoot,
+    environment,
+    integrityAnchor: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+    revocationRoot: tree.root,
     inputs: {
-      ...(await getEmptyRevocationInputs(1)),
-      ...getBootKeyInputs(bootKeyAllowlistRoot),
+      ...(await tree.inputs({
+        intermediateTbs: [intermediateTbs],
+        signer: {
+          type:
+            environment === 1
+              ? ANDROID_LEAF_APP_SIGNER_PRODUCTION
+              : ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+          value: ANDROID_SIGNING_DIGEST,
+        },
+        bootKey: ANDROID_BOOT_KEY,
+      })),
       current_date: opts.currentDate,
       ...inputs,
       root_key: Array.from(root.publicKey),
@@ -610,7 +667,7 @@ export async function buildAndroidAttestedIdInputs(
       credential_sig: Array.from(intermediate.sign(sha256(credentialTbs))),
       client_data: pad(clientData, CLIENT_DATA_MAX_LEN),
       client_data_sig: Array.from(clientDataSig),
-      environment: 1,
+      environment,
       app_id: pad(enc(appId), APP_ID_MAX_LEN),
     },
   }

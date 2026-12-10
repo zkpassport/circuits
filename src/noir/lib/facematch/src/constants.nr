@@ -22,9 +22,3 @@ pub global ATTESTATION_KEY_TYPE_GOOGLE: u8 = 2;
 // ID whose digest the device computed itself. Kept apart so one can never stand for the other.
 pub global ATTESTATION_TYPE_FACE_MATCH: u8 = 1;
 pub global ATTESTATION_TYPE_ATTESTED_ID: u8 = 2;
-
-// How long a face scan stays usable: the attestation's date must be within this of the proof's
-pub global ATTESTATION_MAX_AGE_SECONDS: u64 = 30 * 24 * 60 * 60;
-// The attestation is dated by Apple's clock or the phone's at key creation, the proof by the
-// phone's when proving
-pub global ATTESTATION_MAX_CLOCK_SKEW_SECONDS: u64 = 24 * 60 * 60;

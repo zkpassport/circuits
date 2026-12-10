@@ -18,7 +18,19 @@ pub global VERIFIED_BOOT_STATE_VERIFIED: u8 = 0;
 // the key must then be on the boot key allowlist
 pub global VERIFIED_BOOT_STATE_SELF_SIGNED: u8 = 1;
 
-pub global ANDROID_BOOT_KEY_ALLOWLIST_DEPTH: u32 = 8;
-
-// Ordered tree of the attestation certificate serial numbers Google lists as revoked
+// One ordered tree, published in the attestation revocation registry, holds everything a
+// verifier has to agree on for Android: the attestation certificate serial numbers Google lists
+// as revoked, the verified boot keys accepted for a user-installed OS, and the certificates the
+// app is signed with. A leaf is Poseidon2(type, value), so a value of one type never stands for
+// another.
 pub global ANDROID_REVOCATION_TREE_DEPTH: u32 = 20;
+pub global ANDROID_LEAF_REVOKED_SERIAL: Field = 1;
+pub global ANDROID_LEAF_VERIFIED_BOOT_KEY: Field = 2;
+pub global ANDROID_LEAF_APP_SIGNER_PRODUCTION: Field = 3;
+pub global ANDROID_LEAF_APP_SIGNER_DEVELOPMENT: Field = 4;
+
+// The packed Poseidon2 hash of the Play Integrity public key, which the circuits committed as the
+// integrity key hash while they verified a Play Integrity token. Verifiers built for those circuits
+// expect it, so it stays in the parameter commitment.
+pub global ANDROID_INTEGRITY_PUBLIC_KEY_HASH: Field =
+    8544227306600425492560068004835614964118871262589609739238120993689090208159;

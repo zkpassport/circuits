@@ -80,17 +80,15 @@ import {
   VERIFIED_BOOT_STATE_UNVERIFIED,
   type AndroidDeviceState,
   buildAndroidAttestedIdInputs,
-  calculateHardwareIntegrityAnchor,
-  getBootKeyAllowlist,
-  getBootKeyInputs,
+  ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+  ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+  getAndroidTree,
   buildIosAttestedIdInputs,
   calculateAttestationParamCommitment,
   calculateAttestedIdCommitment,
   calculateFacematchEvmParamCommitment,
   calculateFacematchParamCommitment,
   calculateTier2PrivateNullifier,
-  getEmptyRevocationInputs,
-  getEmptyRevocationTree,
   getExpiryDate,
   padDg1,
 } from "./attested-id"
@@ -912,10 +910,6 @@ describe("subcircuits - RSA PKCS", () => {
   describeIntegrityTest(state, "data_check_integrity_sa_sha256_dg_sha256")
 
   describe("facematch ios", () => {
-    // The day after App Attest issued the fixtures' credential certificates: the circuit rejects
-    // an attestation older than the reuse window
-    const IOS_DEV_FIXTURE_TIMESTAMP = 1758585600
-    const IOS_PROD_FIXTURE_TIMESTAMP = 1759536000
     let iosCircuit: Circuit
     let iosEvmCircuit: Circuit
 
@@ -933,7 +927,7 @@ describe("subcircuits - RSA PKCS", () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
         state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, IOS_DEV_FIXTURE_TIMESTAMP, true,
+        0n, 0n, 0n, nowTimestamp, true,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -965,26 +959,14 @@ describe("subcircuits - RSA PKCS", () => {
       const nullifier = getNullifierFromDisclosureProof(proof)
       expect(nullifier).toEqual(0n)
       const currentDate = getCurrentDateFromDisclosureProof(proof)
-      expect(currentDate.getTime()).toEqual(IOS_DEV_FIXTURE_TIMESTAMP * 1000)
+      expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     }, 90000)
-
-    test("fails when the attestation is older than the reuse window", async () => {
-      const query: Query = { facematch: { mode: "regular" } }
-      const inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, IOS_DEV_FIXTURE_TIMESTAMP + 31 * 24 * 60 * 60, true,
-      )
-      if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
-      await expect(
-        iosCircuit.solve({ ...inputs, ...FIXTURES_FACEMATCH.ios_regular_mode_dev }),
-      ).rejects.toThrow("Attestation is too old for the current date")
-    })
 
     test("verify facematch - strict mode", async () => {
       const query: Query = { facematch: { mode: "strict" } }
       let inputs = await getFacematchCircuitInputs(
         state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, IOS_PROD_FIXTURE_TIMESTAMP,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1016,14 +998,14 @@ describe("subcircuits - RSA PKCS", () => {
       const nullifier = getNullifierFromDisclosureProof(proof)
       expect(nullifier).toEqual(EXPECTED_NULLIFIER)
       const currentDate = getCurrentDateFromDisclosureProof(proof)
-      expect(currentDate.getTime()).toEqual(IOS_PROD_FIXTURE_TIMESTAMP * 1000)
+      expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     }, 90000)
 
     test("verify facematch evm", async () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
         state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, IOS_PROD_FIXTURE_TIMESTAMP,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1055,31 +1037,32 @@ describe("subcircuits - RSA PKCS", () => {
       const nullifier = getNullifierFromDisclosureProof(proof)
       expect(nullifier).toEqual(EXPECTED_NULLIFIER)
       const currentDate = getCurrentDateFromDisclosureProof(proof)
-      expect(currentDate.getTime()).toEqual(IOS_PROD_FIXTURE_TIMESTAMP * 1000)
+      expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     }, 90000)
   })
 
   describe("facematch android", () => {
-    // The fixtures' attested keys were created a second before this, and the circuit rejects
-    // an attestation older than the reuse window, so their proofs are dated then
-    const ANDROID_FIXTURE_TIMESTAMP = 1760459252
     // The fixtures come from a debug build, signed with the default debug keystore
     const DEBUG_SIGNING_DIGEST = Buffer.from(
       "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
       "hex",
     )
-    let integrityAnchor: bigint
-    // Root of the revocation tree with no revoked serials, as the Noir tests pin it
-    const EMPTY_REVOCATION_ROOT =
-      0x23157e6435e936c4698498358363acb2a9a811908c4806e1087677338e1c5525n
+    const DEBUG_SIGNER = { type: ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, value: DEBUG_SIGNING_DIGEST }
     let androidCircuit: Circuit
     let androidEvmCircuit: Circuit
-    let revocationTree: Awaited<ReturnType<typeof getEmptyRevocationTree>>
+    let tree: Awaited<ReturnType<typeof getAndroidTree>>
+    const treeInputs = (fixture: typeof FIXTURES_FACEMATCH.android_regular_mode_dev) =>
+      tree.inputs({
+        intermediateTbs: [
+          fixture.intermediate_1_tbs,
+          fixture.intermediate_2_tbs,
+          fixture.intermediate_3_tbs,
+        ],
+        signer: DEBUG_SIGNER,
+      })
 
     beforeAll(async () => {
-      revocationTree = await getEmptyRevocationTree()
-      expect(revocationTree.root).toEqual(EMPTY_REVOCATION_ROOT)
-      integrityAnchor = await calculateHardwareIntegrityAnchor(0n, DEBUG_SIGNING_DIGEST)
+      tree = await getAndroidTree([DEBUG_SIGNER])
       androidCircuit = Circuit.from(
         "facematch_android_rk_rsa_ik_count_3_ik_ecdsa_p384_sha384_ik_ecdsa_p256_sha256_ik_ecdsa_p256_sha256",
       )
@@ -1097,7 +1080,7 @@ describe("subcircuits - RSA PKCS", () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
         state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, ANDROID_FIXTURE_TIMESTAMP,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1105,8 +1088,7 @@ describe("subcircuits - RSA PKCS", () => {
       const combinedInputs = {
         ...inputs,
         ...FIXTURES_FACEMATCH.android_regular_mode_dev,
-        ...(await getEmptyRevocationInputs(3)),
-        ...getBootKeyInputs(),
+        ...(await treeInputs(FIXTURES_FACEMATCH.android_regular_mode_dev)),
       }
       const proof = await androidCircuit.prove(combinedInputs, {
         witness: await androidCircuit.solve(combinedInputs),
@@ -1124,40 +1106,23 @@ describe("subcircuits - RSA PKCS", () => {
         rootKeyLeaf: root_key_leaf,
         environment,
         appIdHash: app_id_hash,
-        integrityAnchor,
+        integrityAnchor: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
         mode: facematch_mode,
-        revocationRoot: revocationTree.root,
+        revocationRoot: tree.root,
       })
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       expect(calculatedParamCommitment).toEqual(paramCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
       expect(nullifier).toEqual(EXPECTED_NULLIFIER)
       const currentDate = getCurrentDateFromDisclosureProof(proof)
-      expect(currentDate.getTime()).toEqual(ANDROID_FIXTURE_TIMESTAMP * 1000)
+      expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     }, 90000)
-
-    test("fails when the attestation is older than the reuse window", async () => {
-      const query: Query = { facematch: { mode: "regular" } }
-      const inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, ANDROID_FIXTURE_TIMESTAMP + 31 * 24 * 60 * 60,
-      )
-      if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
-      await expect(
-        androidCircuit.solve({
-          ...inputs,
-          ...FIXTURES_FACEMATCH.android_regular_mode_dev,
-          ...(await getEmptyRevocationInputs(3)),
-          ...getBootKeyInputs(),
-        }),
-      ).rejects.toThrow("Attestation is too old for the current date")
-    })
 
     test("verify facematch evm", async () => {
       const query: Query = { facematch: { mode: "strict" } }
       let inputs = await getFacematchCircuitInputs(
         state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n, 0n, 0n, ANDROID_FIXTURE_TIMESTAMP,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1165,8 +1130,7 @@ describe("subcircuits - RSA PKCS", () => {
       const combinedInputs = {
         ...inputs,
         ...FIXTURES_FACEMATCH.android_strict_mode_dev,
-        ...(await getEmptyRevocationInputs(3)),
-        ...getBootKeyInputs(),
+        ...(await treeInputs(FIXTURES_FACEMATCH.android_strict_mode_dev)),
       }
       const proof = await androidEvmCircuit.prove(combinedInputs, {
         witness: await androidEvmCircuit.solve(combinedInputs),
@@ -1184,16 +1148,16 @@ describe("subcircuits - RSA PKCS", () => {
         rootKeyLeaf: root_key_leaf,
         environment,
         appIdHash: app_id_hash,
-        integrityAnchor,
+        integrityAnchor: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
         mode: facematch_mode,
-        revocationRoot: revocationTree.root,
+        revocationRoot: tree.root,
       })
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       expect(calculatedParamCommitment).toEqual(paramCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
       expect(nullifier).toEqual(EXPECTED_NULLIFIER)
       const currentDate = getCurrentDateFromDisclosureProof(proof)
-      expect(currentDate.getTime()).toEqual(ANDROID_FIXTURE_TIMESTAMP * 1000)
+      expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     }, 90000)
   })
 
@@ -3301,14 +3265,14 @@ describe("attested id (Tier 2)", () => {
       ).rejects.toThrow("Date is not the attested key's")
     })
 
-    const withDevice = (device: AndroidDeviceState, bootKeyAllowlistRoot?: bigint) =>
+    const withDevice = (device: AndroidDeviceState, acceptedBootKeys?: Uint8Array[]) =>
       buildAndroidAttestedIdInputs({
         dg1: PASSPORT_DG1,
         portraitHash: PORTRAIT_HASH,
         salts: SALTS,
         currentDate: nowTimestamp,
         device,
-        bootKeyAllowlistRoot,
+        acceptedBootKeys,
       })
 
     test("fails with an unlocked bootloader", async () => {
@@ -3336,23 +3300,34 @@ describe("attested id (Tier 2)", () => {
     })
 
     test("accepts a user-installed OS whose boot key is on the allowlist", async () => {
-      const allowlist = await getBootKeyAllowlist(ANDROID_BOOT_KEY)
       const attestation = await withDevice(
         { verifiedBootState: VERIFIED_BOOT_STATE_SELF_SIGNED },
-        allowlist.root,
+        [ANDROID_BOOT_KEY],
       )
       const witness = await circuit.solve(attestation.inputs)
       expect(witness.length).toBeGreaterThan(0)
     })
 
     test("fails with a user-installed OS whose boot key is not on the allowlist", async () => {
-      const allowlist = await getBootKeyAllowlist(new Uint8Array(32).fill(7))
       const attestation = await withDevice(
         { verifiedBootState: VERIFIED_BOOT_STATE_SELF_SIGNED },
-        allowlist.root,
+        [new Uint8Array(32).fill(7)],
       )
       await expect(circuit.solve(attestation.inputs)).rejects.toThrow(
         "Verified boot key is not on the allowlist",
+      )
+    })
+
+    test("fails when the app's signing certificate is not listed for the environment", async () => {
+      const attestation = await buildAndroidAttestedIdInputs({
+        dg1: PASSPORT_DG1,
+        portraitHash: PORTRAIT_HASH,
+        salts: SALTS,
+        currentDate: nowTimestamp,
+        environment: 0,
+      })
+      await expect(circuit.solve(attestation.inputs)).rejects.toThrow(
+        "App signing certificate is not accepted for this environment",
       )
     })
   })

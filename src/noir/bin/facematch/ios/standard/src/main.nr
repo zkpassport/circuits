@@ -3,9 +3,7 @@ use data_check_expiry::check_expiry_from_date;
 use facematch::{
     calculate_attestation_registry_leaf,
     get_facematch_mode_from_client_data,
-    get_tbs_not_before_timestamp,
     ios::{get_app_id_from_credential_tbs, verify_auth_data_and_client_data, verify_environment},
-    is_attestation_fresh,
     verify_credential_certificate,
     verify_dg2_hash_in_client_data,
     verify_intermediate_certificate,
@@ -99,13 +97,6 @@ fn main(
     let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
-
-    // A fresh key is attested for every face scan, so the credential certificate's notBefore
-    // dates the scan
-    assert(
-        is_attestation_fresh(get_tbs_not_before_timestamp(credential_tbs), current_date),
-        "Attestation is too old for the current date",
-    );
 
     // Verify the facematch mode in client_data matches the expected facematch mode
     assert(

@@ -4,10 +4,10 @@ use data_check_expiry::check_expiry_from_date;
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
 use facematch::{
     android::{
-        constants::ANDROID_BOOT_KEY_ALLOWLIST_DEPTH,
+        constants::{ANDROID_INTEGRITY_PUBLIC_KEY_HASH, ANDROID_REVOCATION_TREE_DEPTH},
         get_key_description,
         get_tbs_serial_number,
-        hardware::{calculate_hardware_integrity_anchor, verify_hardware_device_state},
+        hardware::{verify_app_signer, verify_hardware_device_state},
         revocation::{assert_serial_not_revoked, RevocationProof},
     },
     calculate_attestation_registry_leaf,
@@ -15,7 +15,6 @@ use facematch::{
     get_facematch_mode_from_client_data,
     get_tbs_hash_sha256,
     get_tbs_hash_sha384,
-    is_attestation_fresh,
     prepare_client_data_hash_for_signature,
     verify_dg2_hash_in_client_data,
 };
@@ -54,8 +53,9 @@ fn main(
     // Shows the serial number of intermediate certificate #1 is not in the revocation tree
     intermediate_1_revocation_proof: RevocationProof,
     // @committed
-    // The root of the tree of revoked attestation certificate serial numbers is committed to
-    // (via parameter commitment) and can be verified outside the circuit
+    // The root of the tree of revoked attestation certificate serial numbers, accepted verified
+    // boot keys and accepted app signing certificates is committed to (via parameter commitment)
+    // and can be verified outside the circuit
     revocation_root: Field,
     // This is the leaf certificate derived from the private key in the KeyStore
     // so we have control over the signature algorithm used (i.e P-256 with SHA256)
@@ -68,8 +68,8 @@ fn main(
     // P-256 signature from the credential (i.e. leaf) certificate over the client data TBS
     client_data_sig: [u8; 64],
     // @committed
-    // environment is committed to (via parameter commitment). The circuit does not derive it: a
-    // verifier accepts production only with the anchor of the production signing certificate
+    // environment is committed to (via parameter commitment): the tree must list the app's
+    // signing certificate for it
     environment: u8, // APP_ATTEST_ENV_DEVELOPMENT (0) or APP_ATTEST_ENV_PRODUCTION (1)
     // @committed
     // Hash of app_id is committed to (via parameter commitment) and can be verified outside the circuit
@@ -77,13 +77,12 @@ fn main(
     // @committed
     // facematch_mode is commitment to (via parameter commitment) and can be verified outside the circuit
     facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)
-    // @committed
-    // The root of the tree of verified boot keys accepted for a user-installed OS is committed to
-    // (via the hardware integrity anchor in the parameter commitment)
-    boot_key_allowlist_root: Field,
-    // Where the device's verified boot key sits in that tree; unused when the OEM key booted the OS
+    // Where the device's verified boot key sits in the tree; unused when the OEM key booted the OS
     boot_key_index: Field,
-    boot_key_path: [Field; ANDROID_BOOT_KEY_ALLOWLIST_DEPTH],
+    boot_key_path: [Field; ANDROID_REVOCATION_TREE_DEPTH],
+    // Where the app's signing certificate sits in the tree
+    app_signer_index: Field,
+    app_signer_path: [Field; ANDROID_REVOCATION_TREE_DEPTH],
     nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
@@ -162,9 +161,16 @@ fn main(
     let key_description = get_key_description::<_, APP_ID_MAX_LEN>(credential_tbs);
     verify_hardware_device_state(
         key_description,
-        boot_key_allowlist_root,
+        revocation_root,
         boot_key_index,
         boot_key_path,
+    );
+    verify_app_signer(
+        key_description.app_signing_digest,
+        environment,
+        revocation_root,
+        app_signer_index,
+        app_signer_path,
     );
     let app_id_length = key_description.app_id_length;
     assert(key_description.app_id == app_id, "Failed to verify app_id");
@@ -179,11 +185,6 @@ fn main(
     assert(
         verify_dg2_hash_in_client_data(salted_dg2_hash.value, client_data),
         "Failed to verify dg2_hash in client_data",
-    );
-
-    assert(
-        is_attestation_fresh(key_description.key_creation_timestamp, current_date),
-        "Attestation is too old for the current date",
     );
 
     // Facematch circuit does not use OPRF proof. Pass a zero OPRF proof so nullify skips OPRF verification.
@@ -209,15 +210,11 @@ fn main(
     );
 
     let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
-    let integrity_anchor = calculate_hardware_integrity_anchor(
-        boot_key_allowlist_root,
-        key_description.app_signing_digest,
-    );
     let param_commitment = calculate_param_commitment_sha2(
         root_key_leaf,
         environment,
         app_id_hash,
-        integrity_anchor,
+        ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
         facematch_mode,
         revocation_root,
     );

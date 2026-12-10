@@ -22,6 +22,7 @@ import {
   getNationalityExclusionCircuitInputs,
   getNationalityInclusionCircuitInputs,
   getSanctionsExclusionCheckCircuitInputs,
+  getNowTimestamp,
   getOuterCircuitInputs,
   getParameterCommitmentFromDisclosureProof,
   getServiceScopeHash,
@@ -82,10 +83,7 @@ class FixtureGenerator {
   private readonly FIXTURES_PATH = path.join(__dirname, "..", "tests", "fixtures")
   private readonly DSC_KEYPAIR_PATH = path.join(this.FIXTURES_PATH, "dsc-keypair-rsa.json")
   private readonly MAX_TBS_LENGTH = 700
-  // The day after App Attest issued the face match fixture's credential certificate: the face
-  // match circuit rejects an attestation older than the reuse window, and every subproof of an
-  // outer proof carries the same date
-  private readonly nowTimestamp = 1758758400
+  private readonly nowTimestamp = getNowTimestamp()
   private readonly INTEGRITY_TO_DISCLOSURE_SALTS: IntegrityToDisclosureSalts = {
     dg1Salt: 3n,
     expiryDateSalt: 3n,
