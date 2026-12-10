@@ -77,6 +77,7 @@ import {
   FACEMATCH_MODE_STRICT,
   buildAddressClientData,
   buildAndroidAttestedIdInputs,
+  buildAndroidKeyAttestation,
   buildIosAppAttestation,
   buildIosAttestedIdInputs,
   calculateAttestationParamCommitment,
@@ -1266,9 +1267,11 @@ describe("subcircuits - RSA PKCS", () => {
     }, 90000)
   })
 
-  describe("address attested ios", () => {
+  describe("address attested", () => {
     const HOLDER_LINK_SAME_DOCUMENT = 1
     const HOLDER_LINK_FACE_MATCH = 2
+
+    const ANDROID_CHAIN = "rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
 
     const ADDRESS = canonicalAddress("51147 KÖLN\nHEIDESTRASSE 17")
 
@@ -1277,30 +1280,26 @@ describe("subcircuits - RSA PKCS", () => {
       Buffer.from("01004db688000a9ec000000bb8000000006b0ff163", "hex"),
     )
 
-    let circuit: Circuit
-    let evmCircuit: Circuit
-
-    beforeAll(() => {
-      circuit = Circuit.from("address_attested_ios")
-      evmCircuit = Circuit.from("address_attested_ios_evm")
-    })
-
-    afterAll(async () => {
-      await circuit.destroy()
-      await evmCircuit.destroy()
-    })
-
-    const dataGroup = (n: number) =>
-      state.helper.passport!.dataGroups.find((dg: { groupNumber: number }) => dg.groupNumber === n)!
-
-    async function addressInputs(opts: {
+    type Platform = "ios" | "android"
+    type AddressCase = {
       tier: number
       disclose: boolean
       location?: Uint8Array
       attestedAddress?: Uint8Array
       identityDg2Hash?: Uint8Array
       secondPortraitHash?: Uint8Array
-    }) {
+    }
+
+    const dataGroup = (n: number) =>
+      state.helper.passport!.dataGroups.find((dg: { groupNumber: number }) => dg.groupNumber === n)!
+
+    const pad = (bytes: Uint8Array, length: number) => {
+      const out = new Uint8Array(length)
+      out.set(bytes)
+      return Array.from(out)
+    }
+
+    async function addressInputs(platform: Platform, opts: AddressCase) {
       const base = await getFacematchCircuitInputs(
         state.helper.passport as any,
         { facematch: { mode: "regular" } },
@@ -1322,15 +1321,40 @@ describe("subcircuits - RSA PKCS", () => {
         identityDg2Hash: opts.identityDg2Hash ?? Uint8Array.from(dataGroup(2).hash),
         secondPortraitHash: opts.secondPortraitHash,
       })
-      const attestation = await buildIosAppAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {})
+      const attestation =
+        platform === "ios"
+          ? await buildIosAppAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {})
+          : await buildAndroidKeyAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {
+              currentDate: nowTimestamp,
+            })
 
-      const pad = (bytes: Uint8Array, length: number) => {
-        const out = new Uint8Array(length)
-        out.set(bytes)
-        return Array.from(out)
-      }
+      const anchors =
+        "playIntegrityPublicKey" in attestation
+          ? {
+              rootKeyLeaf: await packLeBytesAndHashPoseidon2(
+                new Uint8Array([ATTESTATION_KEY_TYPE_GOOGLE, ...attestation.rootKey]),
+              ),
+              environment: attestation.environment,
+              appIdHash: await packLeBytesAndHashPoseidon2(
+                new TextEncoder().encode(attestation.appId),
+              ),
+              integrityAnchor: await packLeBytesAndHashPoseidon2(
+                attestation.playIntegrityPublicKey,
+              ),
+              revocationRoot: attestation.revocationRoot,
+            }
+          : {
+              rootKeyLeaf: await packLeBytesAndHashPoseidon2(
+                new Uint8Array([ATTESTATION_KEY_TYPE_APPLE, ...attestation.rootKey]),
+              ),
+              environment: attestation.environment,
+              appIdHash: await packLeBytesAndHashPoseidon2(
+                new TextEncoder().encode(attestation.appId),
+              ),
+            }
+
       return {
-        attestation,
+        anchors,
         inputs: {
           ...base,
           ...attestation.inputs,
@@ -1342,119 +1366,123 @@ describe("subcircuits - RSA PKCS", () => {
       }
     }
 
-    async function anchorsOf(attestation: {
-      rootKey: Uint8Array
-      appId: string
-      environment: number
-    }) {
-      return {
-        rootKeyLeaf: await packLeBytesAndHashPoseidon2(
-          new Uint8Array([ATTESTATION_KEY_TYPE_APPLE, ...attestation.rootKey]),
-        ),
-        environment: attestation.environment,
-        appIdHash: await packLeBytesAndHashPoseidon2(new TextEncoder().encode(attestation.appId)),
-      }
-    }
+    describe.each([
+      ["ios", "address_attested_ios", 0],
+      ["android", `address_attested_android_${ANDROID_CHAIN}`, 1],
+    ] as [Platform, string, number][])("%s", (platform, circuitName, platformOffset) => {
+      let circuit: Circuit
+      let evmCircuit: Circuit
 
-    test("a document address from the identity document, disclosed", async () => {
-      const { attestation, inputs } = await addressInputs({ tier: 2, disclose: true })
-      const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "address_attested_ios",
+      beforeAll(() => {
+        circuit = Circuit.from(circuitName)
+        evmCircuit = Circuit.from(`${circuitName}_evm`)
       })
 
-      const expected = await addressParamCommitment(
-        addressCommittedInputs({
-          verificationMethod: 200,
-          holderLink: HOLDER_LINK_SAME_DOCUMENT,
-          anchors: await anchorsOf(attestation),
-          address: ADDRESS,
-          disclose: true,
-        }),
-      )
-      expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-      expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
-    }, 120000)
-
-    test("a self-declared address with a reading, evm", async () => {
-      const { attestation, inputs } = await addressInputs({
-        tier: 3,
-        disclose: true,
-        location: LOCATION,
-      })
-      const proof = await evmCircuit.prove(inputs, {
-        witness: await evmCircuit.solve(inputs),
-        useCli: true,
-        circuitName: "address_attested_ios_evm",
+      afterAll(async () => {
+        await circuit.destroy()
+        await evmCircuit.destroy()
       })
 
-      const expected = addressEvmParamCommitment(
-        addressCommittedInputs({
-          verificationMethod: 300,
-          holderLink: HOLDER_LINK_SAME_DOCUMENT,
-          anchors: await anchorsOf(attestation),
-          address: ADDRESS,
+      test("a document address from the identity document, disclosed", async () => {
+        const { anchors, inputs } = await addressInputs(platform, { tier: 2, disclose: true })
+        const proof = await circuit.prove(inputs, {
+          witness: await circuit.solve(inputs),
+          useCli: true,
+          circuitName,
+        })
+
+        const expected = await addressParamCommitment(
+          addressCommittedInputs({
+            verificationMethod: 200 + platformOffset,
+            holderLink: HOLDER_LINK_SAME_DOCUMENT,
+            anchors,
+            address: ADDRESS,
+            disclose: true,
+          }),
+        )
+        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+        expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
+      }, 180000)
+
+      test("a self-declared address with a reading, evm", async () => {
+        const { anchors, inputs } = await addressInputs(platform, {
+          tier: 3,
           disclose: true,
           location: LOCATION,
-        }),
-      )
-      expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-    }, 120000)
+        })
+        const proof = await evmCircuit.prove(inputs, {
+          witness: await evmCircuit.solve(inputs),
+          useCli: true,
+          circuitName: `${circuitName}_evm`,
+        })
 
-    test("an address from a second document, linked by a face match", async () => {
-      const { attestation, inputs } = await addressInputs({
-        tier: 2,
-        disclose: false,
-        secondPortraitHash: sha256(new TextEncoder().encode("licence portrait")),
-      })
-      const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "address_attested_ios",
-      })
+        const expected = addressEvmParamCommitment(
+          addressCommittedInputs({
+            verificationMethod: 300 + platformOffset,
+            holderLink: HOLDER_LINK_SAME_DOCUMENT,
+            anchors,
+            address: ADDRESS,
+            disclose: true,
+            location: LOCATION,
+          }),
+        )
+        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+      }, 180000)
 
-      const expected = await addressParamCommitment(
-        addressCommittedInputs({
-          verificationMethod: 200,
-          holderLink: HOLDER_LINK_FACE_MATCH,
-          anchors: await anchorsOf(attestation),
-          address: ADDRESS,
-          disclose: false,
-        }),
-      )
-      expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-    }, 120000)
-
-    test.each([
-      [
-        "an attestation for another ID's portrait",
-        { tier: 2, disclose: true, identityDg2Hash: new Uint8Array(32).fill(1) },
-        "The address attestation is for another ID",
-      ],
-      [
-        "an address other than the attested one",
-        {
+      test("an address from a second document, linked by a face match", async () => {
+        const { anchors, inputs } = await addressInputs(platform, {
           tier: 2,
-          disclose: true,
-          attestedAddress: canonicalAddress("1 OTHER STREET"),
-        },
-        "The address does not match its attestation",
-      ],
-      [
-        "a self-declared address without a reading",
-        { tier: 3, disclose: true },
-        "A self-declared address needs a location reading",
-      ],
-      [
-        "a reading on a document address",
-        { tier: 2, disclose: true, location: LOCATION },
-        "Only a self-declared address carries a location reading",
-      ],
-      ["an attested-ID tier", { tier: 1, disclose: true }, "Not an attested address tier"],
-    ])("refuses %s", async (_, opts, message) => {
-      const { inputs } = await addressInputs(opts)
-      await expect(circuit.solve(inputs)).rejects.toThrow(message)
+          disclose: false,
+          secondPortraitHash: sha256(new TextEncoder().encode("licence portrait")),
+        })
+        const proof = await circuit.prove(inputs, {
+          witness: await circuit.solve(inputs),
+          useCli: true,
+          circuitName,
+        })
+
+        const expected = await addressParamCommitment(
+          addressCommittedInputs({
+            verificationMethod: 200 + platformOffset,
+            holderLink: HOLDER_LINK_FACE_MATCH,
+            anchors,
+            address: ADDRESS,
+            disclose: false,
+          }),
+        )
+        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
+      }, 180000)
+
+      test.each([
+        [
+          "an attestation for another ID's portrait",
+          { tier: 2, disclose: true, identityDg2Hash: new Uint8Array(32).fill(1) },
+          "The address attestation is for another ID",
+        ],
+        [
+          "an address other than the attested one",
+          {
+            tier: 2,
+            disclose: true,
+            attestedAddress: canonicalAddress("1 OTHER STREET"),
+          },
+          "The address does not match its attestation",
+        ],
+        [
+          "a self-declared address without a reading",
+          { tier: 3, disclose: true },
+          "A self-declared address needs a location reading",
+        ],
+        [
+          "a reading on a document address",
+          { tier: 2, disclose: true, location: LOCATION },
+          "Only a self-declared address carries a location reading",
+        ],
+        ["an attested-ID tier", { tier: 1, disclose: true }, "Not an attested address tier"],
+      ] as [string, AddressCase, string][])("refuses %s", async (_, opts, message) => {
+        const { inputs } = await addressInputs(platform, opts)
+        await expect(circuit.solve(inputs)).rejects.toThrow(message)
+      })
     })
   })
 

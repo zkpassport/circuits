@@ -1,9 +1,17 @@
+use crate::{
+    address_statement_digest, check_canonical_address, HOLDER_LINK_FACE_MATCH,
+    HOLDER_LINK_SAME_DOCUMENT,
+};
 use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
-use utils::der;
+use utils::{der, poseidon2_hash_packed, types::DG1Data};
 
 /// The longest address client data: a 64-byte app version and two SHA-512 digests, the hash of
 /// the ID's DG2 and the hash of the second document's portrait
 pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
+
+/// The platform's offset in a verification method: 200 and 300 on iOS, 201 and 301 on Android
+pub global PLATFORM_IOS: u16 = 0;
+pub global PLATFORM_ANDROID: u16 = 1;
 
 /// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
 global ADDRESS_ATTESTATION_TAG: u8 = der::context_tag(2);
@@ -21,6 +29,59 @@ pub struct AddressAttestation {
     pub identity_dg2_hash_len: u32,
     /// Whether a second document supplied the address, matched to the face by a strict face match
     pub has_second_document: bool,
+}
+
+/// Checks attested address client data against the address and the ID that proves identity, and
+/// returns the verification method and the holder link the address proof commits to. The client
+/// data must already be bound to the device attestation.
+///
+/// The attestation must name that ID's portrait (its normalized DG2 hash, as `comm_in` opens it),
+/// and its statement digest must cover this address, that ID's DG1 and the location reading. A
+/// self-declared address carries one reading; a document address carries none.
+pub fn check_address_attestation<let N: u32>(
+    client_data: [u8; N],
+    platform: u16,
+    identity_dg1: DG1Data,
+    identity_dg2_hash: Field,
+    address: [u8; 256],
+    address_len: u32,
+    location: [u8; 21],
+) -> (u16, u8) {
+    let attestation = parse_address_client_data(client_data);
+    assert((attestation.tier == 2) | (attestation.tier == 3), "Not an attested address tier");
+    let verification_method = (attestation.tier as u16) * 100 + platform;
+
+    assert(
+        poseidon2_hash_packed(
+            attestation.identity_dg2_hash,
+            attestation.identity_dg2_hash_len,
+        )
+            == identity_dg2_hash,
+        "The address attestation is for another ID",
+    );
+
+    check_canonical_address(address, address_len);
+
+    // A self-declared address carries one location reading; a document address carries none
+    if attestation.tier == 2 {
+        assert(location == [0; 21], "Only a self-declared address carries a location reading");
+    } else {
+        assert(location[0] == 1, "A self-declared address needs a location reading");
+    }
+
+    assert(
+        address_statement_digest(address, address_len, identity_dg1, location)
+            == attestation.statement_digest,
+        "The address does not match its attestation",
+    );
+
+    let holder_link = if attestation.has_second_document {
+        HOLDER_LINK_FACE_MATCH
+    } else {
+        HOLDER_LINK_SAME_DOCUMENT
+    };
+
+    (verification_method, holder_link)
 }
 
 /// Parses address client data, every element checked against the schema:

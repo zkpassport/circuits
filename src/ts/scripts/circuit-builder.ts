@@ -283,8 +283,8 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     let tbs_certificate_len =
         unsafe { utils::unsafe_get_asn1_element_length(tbs_certificate) };
     assert(verify_signature::<${Math.ceil(bit_size / 8)}, ${
-  rsa_type === "pss" ? 1 : 0
-}, ${tbs_max_len}, ${getHashAlgorithmByteSize(hash_algorithm)}>(
+      rsa_type === "pss" ? 1 : 0
+    }, ${tbs_max_len}, ${getHashAlgorithmByteSize(hash_algorithm)}>(
         csc_pubkey,
         dsc_signature,
         csc_pubkey_redc_param,
@@ -398,8 +398,8 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     let signed_attributes_size =
         unsafe { utils::unsafe_get_asn1_element_length(signed_attributes) };
     assert(verify_signature::<${Math.ceil(bit_size / 8)}, ${
-  rsa_type === "pss" ? 1 : 0
-}, ${SIGNED_ATTRIBUTES_SIZE}, ${getHashAlgorithmByteSize(hash_algorithm)}>(
+      rsa_type === "pss" ? 1 : 0
+    }, ${SIGNED_ATTRIBUTES_SIZE}, ${getHashAlgorithmByteSize(hash_algorithm)}>(
         dsc_pubkey,
         sod_signature,
         dsc_pubkey_redc_param,
@@ -493,29 +493,45 @@ const FACEMATCH_ANDROID_TEMPLATE = (
   evm: boolean = false,
   unconstrained: boolean = false,
   attested: boolean = false,
+  // An address attestation instead of a face match: the disclosure circuit for an address the
+  // device read from a document or the user declared
+  address: boolean = false,
 ) => `// This is an auto-generated file, to change the code please edit: src/ts/scripts/circuit-builder.ts
-${attested ? `// Attested ID (Android): the base proof of a Tier 2 verification on Android. In place of the
+${
+  address
+    ? `// An address attested on Android through key attestation and Play Integrity: read from a
+// document (tier 2) or declared by the user (tier 3), tied to the ID that comm_in commits to
+
+`
+    : ""
+}${
+  attested
+    ? `// Attested ID (Android): the base proof of a Tier 2 verification on Android. In place of the
 // three chip base proofs, it verifies that a genuine device running the unmodified app attested,
 // through Android key attestation, the DG1 it read together with the portrait it matched against
 // a live face in strict mode. It outputs the same commitment as the integrity check circuit.
-use commitment::{calculate_attested_digest, commit_to_disclosure_attested};` : `use commitment::nullify;
-use data_check_expiry::check_expiry_from_date;`}
+use commitment::{calculate_attested_digest, commit_to_disclosure_attested};`
+    : `use commitment::nullify;
+use data_check_expiry::check_expiry_from_date;`
+}
 use data_check_tbs_pubkey::{verify_ecdsa_pubkey_in_tbs, verify_rsa_pubkey_in_tbs};
 use facematch::{
     android::{get_app_id_from_credential_tbs, constants::INTEGRITY_TOKEN_MAX_LENGTH, token::{is_integrity_token_fresh, verify_integrity_token, verify_nonce, verify_integrity_token_signature, parse_integrity_token}, get_tbs_serial_number, revocation::{assert_serial_not_revoked, RevocationProof}}, calculate_attestation_registry_leaf,
-    get_client_data_hash, prepare_client_data_hash_for_signature, get_facematch_mode_from_client_data, get_tbs_hash_sha256,
-    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : "verify_dg2_hash_in_client_data"}
+    get_client_data_hash, prepare_client_data_hash_for_signature, ${address ? "" : "get_facematch_mode_from_client_data, "}get_tbs_hash_sha256,
+    get_tbs_hash_sha384, ${attested ? "get_dg2_hash_from_client_data" : address ? "" : "verify_dg2_hash_in_client_data"}
 };
 use facematch::constants::{
-    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, CLIENT_DATA_MAX_LEN, CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
+    APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "" : "CLIENT_DATA_MAX_LEN,"} CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
 };
-use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};
+${address ? `use proof_of_address::{AddressCore, attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_ANDROID}, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};
 
 ${unconstrained ? "unconstrained " : ""}fn main(
-    ${attested ? `// The integrity token's timestamp (seconds), public so the outer proof can check the
+    ${
+      attested
+        ? `// The integrity token's timestamp (seconds), public so the outer proof can check the
     // attestation is recent
     current_date: pub u64,
     salted_dg1: SaltedValue<DG1Data>,
@@ -523,37 +539,51 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     dg2_hash_salt: Field,
     private_nullifier_salt: Field,
     // SHA-256 of the portrait the face was matched against
-    portrait_hash: [u8; 32],` : `comm_in: pub Field,
+    portrait_hash: [u8; 32],`
+        : `comm_in: pub Field,
     current_date: pub u64,
     salted_private_nullifier: SaltedValue<Field>,
     salted_expiry_date: SaltedValue<MRZExpiryDate>,
     salted_dg1: SaltedValue<DG1Data>,
     salted_dg2_hash: SaltedValue<Field>,
-    salted_dg2_hash_type: SaltedValue<u32>,`}
+    salted_dg2_hash_type: SaltedValue<u32>,`
+    }
     // @committed
     // Hash of root_key (the attestation registry leaf) is commitment to (via parameter commitment) and can be verified outside the circuit
-    ${root_signature_algorithm === "rsa" ? `
+    ${
+      root_signature_algorithm === "rsa"
+        ? `
     // There are only two possible root keys, one RSA (old) and one ECDSA P384 (new)
     // c.f. https://developer.android.com/privacy-and-security/security-key-attestation#root_certificate
     root_key: [u8; 512],
     root_key_redc_param: [u8; 513],
-    ` : `
+    `
+        : `
     // There are only two possible root keys, one RSA (old) and one ECDSA P384 (new)
     // c.f. https://developer.android.com/privacy-and-security/security-key-attestation#root_certificate
     root_key: [u8; 96],
-    `}
+    `
+    }
     // Intermediate certificates from up (root) to bottom (leaf/credential) of the chain
-    ${intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }, index) => `
+    ${intermediate_signature_algorithms
+      .map(
+        ({ signature_algorithm, hash_algorithm, bit_size }, index) => `
     intermediate_${index + 1}_key: [u8; ${signature_algorithm === "rsa" ? Math.ceil(bit_size / 8) : Math.ceil(bit_size / 4)}],
-    ${signature_algorithm === "rsa" ? `
+    ${
+      signature_algorithm === "rsa"
+        ? `
     intermediate_${index + 1}_key_redc_param: [u8; ${Math.ceil(bit_size / 8) + 1}],
-    ` : ``}
+    `
+        : ``
+    }
     intermediate_${index + 1}_tbs: [u8; ${signature_algorithm === "rsa" ? 1000 : 700}],
     // ${index === 0 ? "RSA" : intermediate_signature_algorithms[index - 1].signature_algorithm} signature from the ${index === 0 ? "root" : `intermediate certificate #${index}`} over the intermediate certificate #${index + 1} TBS
-    intermediate_${index + 1}_sig: [u8; ${index === 0 ? root_signature_algorithm === "rsa" ? 512 : 96 : intermediate_signature_algorithms[index - 1].signature_algorithm === "rsa" ? Math.ceil(intermediate_signature_algorithms[index - 1].bit_size / 8) : Math.ceil(intermediate_signature_algorithms[index - 1].bit_size / 4)}],
+    intermediate_${index + 1}_sig: [u8; ${index === 0 ? (root_signature_algorithm === "rsa" ? 512 : 96) : intermediate_signature_algorithms[index - 1].signature_algorithm === "rsa" ? Math.ceil(intermediate_signature_algorithms[index - 1].bit_size / 8) : Math.ceil(intermediate_signature_algorithms[index - 1].bit_size / 4)}],
     // Shows the serial number of intermediate certificate #${index + 1} is not in the revocation tree
     intermediate_${index + 1}_revocation_proof: RevocationProof,
-    `).join("")}
+    `,
+      )
+      .join("")}
     // @committed
     // The root of the tree of revoked attestation certificate serial numbers is committed to
     // (via parameter commitment) and can be verified outside the circuit
@@ -565,7 +595,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     credential_tbs: [u8; CREDENTIAL_TBS_MAX_LEN],
     // ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm} signature from the third intermediate certificate over the credential certificate TBS
     credential_sig: [u8; ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm === "rsa" ? Math.ceil(intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].bit_size / 8) : Math.ceil(intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].bit_size / 4)}],
-    client_data: [u8; CLIENT_DATA_MAX_LEN],
+    client_data: [u8; ${address ? "ADDRESS_CLIENT_DATA_MAX_LEN" : "CLIENT_DATA_MAX_LEN"}],
     // P-256 signature from the credential (i.e. leaf) certificate over the client data TBS
     client_data_sig: [u8; 64],
     // @committed
@@ -574,9 +604,23 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // @committed
     // Hash of app_id is committed to (via parameter commitment) and can be verified outside the circuit
     app_id: [u8; APP_ID_MAX_LEN],
-    ${attested ? "" : `// @committed
+    ${
+      attested
+        ? ""
+        : address
+          ? `// @committed
+    // The canonical address: its version byte, then UTF-8 text, zero-padded
+    address: [u8; 256],
+    address_len: u32,
+    // @committed
+    // One reading for a self-declared address, all zeros for a document address
+    location: [u8; 21],
+    // @committed
+    disclose: bool,`
+          : `// @committed
     // facematch_mode is commitment to (via parameter commitment) and can be verified outside the circuit
-    facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)`}
+    facematch_mode: u8, // FACEMATCH_MODE_REGULAR (1) or FACEMATCH_MODE_STRICT (2)`
+    }
     // The bytes of the JSON integrity token from Play Integrity API
     integrity_token: [u8; INTEGRITY_TOKEN_MAX_LENGTH],
     // The signature over the integrity token (ECDSA P-256 with SHA-256)
@@ -585,78 +629,111 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // Hash of play_integrity_public_key is committed to (via parameter commitment) and can be verified outside the circuit
     // Play Integrity's public key behind the signature over the integrity token
     play_integrity_public_key: [u8; 64],
-    ${attested ? `) -> pub (Field, Field, Field) {` : `nullifier_secret: Field,
+    ${
+      attested
+        ? `) -> pub (Field, Field, Field) {`
+        : `nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
 ) -> pub (Field, Field, Field, Field) {
     // Check the ID is not expired
-    check_expiry_from_date(salted_expiry_date.value, current_date);`}
+    check_expiry_from_date(salted_expiry_date.value, current_date);`
+    }
 
-    ${intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }, index) => signature_algorithm === "ecdsa" ? `
+    ${intermediate_signature_algorithms
+      .map(({ signature_algorithm, hash_algorithm, bit_size }, index) =>
+        signature_algorithm === "ecdsa"
+          ? `
     let (intermediate_${index + 1}_key_x, intermediate_${index + 1}_key_y) = split_array(intermediate_${index + 1}_key);
-    ` : ``).join("")}
+    `
+          : ``,
+      )
+      .join("")}
 
     let root_key_leaf = calculate_attestation_registry_leaf(ATTESTATION_KEY_TYPE_GOOGLE, root_key);
 
     // Verify the intermediate certificate was signed by the root key
     // and the intermediate public key is in the intermediate certificate TBS
-    ${intermediate_signature_algorithms[0].signature_algorithm === "ecdsa" ? `
+    ${
+      intermediate_signature_algorithms[0].signature_algorithm === "ecdsa"
+        ? `
     verify_ecdsa_pubkey_in_tbs(intermediate_1_key_x, intermediate_1_key_y, intermediate_1_tbs);
-    ` : `
+    `
+        : `
     verify_rsa_pubkey_in_tbs(intermediate_1_key, 65537, intermediate_1_tbs);
-    `}
+    `
+    }
     let intermediate_1_tbs_len = unsafe { unsafe_get_asn1_element_length(intermediate_1_tbs) };
-    ${root_signature_algorithm === "rsa" ? `
+    ${
+      root_signature_algorithm === "rsa"
+        ? `
     assert(verify_signature::<_, 0, _, 32>(root_key, intermediate_1_sig, root_key_redc_param, 65537, intermediate_1_tbs, intermediate_1_tbs_len, 0), "Failed to verify intermediate certificate");
-    ` : `
+    `
+        : `
     let (root_key_x, root_key_y) = split_array(root_key);
     let intermediate_1_tbs_hash = get_tbs_hash_sha384(intermediate_1_tbs);
     let (intermediate_1_sig_r, intermediate_1_sig_s) = split_array(intermediate_1_sig);
     assert(verify_nist_p384(root_key_x, root_key_y, intermediate_1_sig_r, intermediate_1_sig_s, intermediate_1_tbs_hash), "Failed to verify intermediate certificate");
-    `}
+    `
+    }
 
-    ${intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }, index) => {
-     if (index === 0) {
-      return ``;
-     }
-     let result = signature_algorithm === "ecdsa" ? `
+    ${intermediate_signature_algorithms
+      .map(({ signature_algorithm, hash_algorithm, bit_size }, index) => {
+        if (index === 0) {
+          return ``
+        }
+        let result =
+          signature_algorithm === "ecdsa"
+            ? `
       let (intermediate_${index + 1}_key_x, intermediate_${index + 1}_key_y) = split_array(intermediate_${index + 1}_key);
       verify_ecdsa_pubkey_in_tbs(intermediate_${index + 1}_key_x, intermediate_${index + 1}_key_y, intermediate_${index + 1}_tbs);
       let (intermediate_${index + 1}_sig_r, intermediate_${index + 1}_sig_s) = split_array(intermediate_${index + 1}_sig);
       let intermediate_${index + 1}_tbs_hash = get_tbs_hash_${intermediate_signature_algorithms[index - 1].hash_algorithm}(intermediate_${index + 1}_tbs);
-      ` : `
+      `
+            : `
       verify_rsa_pubkey_in_tbs(intermediate_${index + 1}_key, 65537, intermediate_${index + 1}_tbs);
       let (intermediate_${index + 1}_sig_r, intermediate_${index + 1}_sig_s) = split_array(intermediate_${index + 1}_sig);
       let intermediate_${index + 1}_tbs_hash = get_tbs_hash_${intermediate_signature_algorithms[index - 1].hash_algorithm}(intermediate_${index + 1}_tbs);
-      `;
-      if (intermediate_signature_algorithms[index - 1].signature_algorithm === "ecdsa") {
-        result += `
+      `
+        if (intermediate_signature_algorithms[index - 1].signature_algorithm === "ecdsa") {
+          result += `
         assert(verify_nist_p${intermediate_signature_algorithms[index - 1].bit_size}(intermediate_${index}_key_x, intermediate_${index}_key_y, intermediate_${index + 1}_sig_r, intermediate_${index + 1}_sig_s, intermediate_${index + 1}_tbs_hash), "Failed to verify intermediate certificate");
-        `;
-      } else {
-        result += `
+        `
+        } else {
+          result += `
         let intermediate_${index + 1}_tbs_len = unsafe { unsafe_get_asn1_element_length(intermediate_${index + 1}_tbs) };
         assert(verify_signature::<_, 0, _, ${getHashAlgorithmByteSize(intermediate_signature_algorithms[index - 1].hash_algorithm)}>(intermediate_${index}_key, intermediate_${index + 1}_sig, intermediate_${index}_key_redc_param, 65537, intermediate_${index + 1}_tbs, intermediate_${index + 1}_tbs_len, 0), "Failed to verify intermediate certificate");
-        `;
-      }
-     return result;
-    }).join("")}
+        `
+        }
+        return result
+      })
+      .join("")}
 
     let (credential_key_x, credential_key_y) = split_array(credential_key);
     verify_ecdsa_pubkey_in_tbs(credential_key_x, credential_key_y, credential_tbs);
-    ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm === "ecdsa" ? `
+    ${
+      intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1]
+        .signature_algorithm === "ecdsa"
+        ? `
     let (credential_sig_r, credential_sig_s) = split_array(credential_sig);
-    ` : ``}
+    `
+        : ``
+    }
     let credential_tbs_hash = get_tbs_hash_${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].hash_algorithm}(credential_tbs);
-    ${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].signature_algorithm === "ecdsa" ? `
+    ${
+      intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1]
+        .signature_algorithm === "ecdsa"
+        ? `
     assert(
          verify_nist_p${intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].bit_size}(intermediate_${intermediate_signature_algorithms.length}_key_x, intermediate_${intermediate_signature_algorithms.length}_key_y, credential_sig_r, credential_sig_s, credential_tbs_hash),
         "Failed to verify credential certificate",
     );
-    ` : `
+    `
+        : `
     let credential_tbs_len = unsafe { unsafe_get_asn1_element_length(credential_tbs) };
     assert(verify_signature::<_, 0, _, ${getHashAlgorithmByteSize(intermediate_signature_algorithms[intermediate_signature_algorithms.length - 1].hash_algorithm)}>(intermediate_${intermediate_signature_algorithms.length}_key, credential_sig, intermediate_${intermediate_signature_algorithms.length}_key_redc_param, 65537, credential_tbs, credential_tbs_len, 0), "Failed to verify credential certificate");
-    `}
+    `
+    }
 
     let (client_data_sig_r, client_data_sig_s) = split_array(client_data_sig);
     let client_data_len = unsafe { unsafe_get_asn1_element_length(client_data) };
@@ -666,16 +743,22 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         "Failed to verify client data hash",
     );
 
-    ${intermediate_signature_algorithms.map((_, index) => `
+    ${intermediate_signature_algorithms
+      .map(
+        (_, index) => `
     assert_serial_not_revoked(revocation_root, get_tbs_serial_number(intermediate_${index + 1}_tbs), intermediate_${index + 1}_revocation_proof);
-    `).join("")}
+    `,
+      )
+      .join("")}
 
     // Verify the app ID in the credential certificate TBS matches the expected app ID
     let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
 
-    ${attested ? `// The face match is the only thing binding a camera-read ID to a person, so it must be strict
+    ${
+      attested
+        ? `// The face match is the only thing binding a camera-read ID to a person, so it must be strict
     let facematch_mode = FACEMATCH_MODE_STRICT;
     assert(
         get_facematch_mode_from_client_data(client_data) == facematch_mode,
@@ -689,7 +772,18 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     let expected_digest = calculate_attested_digest(salted_dg1.value, portrait_hash);
     for i in 0..32 {
         assert(attested_digest[i] == expected_digest[i], "Attested digest does not match DG1 and portrait");
-    }` : `// Verify the facematch mode in client_data matches the expected facematch mode
+    }`
+        : address
+          ? `let (verification_method, holder_link) = check_address_attestation(
+        client_data,
+        PLATFORM_ANDROID,
+        salted_dg1.value,
+        salted_dg2_hash.value,
+        address,
+        address_len,
+        location,
+    );`
+          : `// Verify the facematch mode in client_data matches the expected facematch mode
     assert(
         get_facematch_mode_from_client_data(client_data) == facematch_mode,
         "Failed to verify facematch_mode in client_data",
@@ -699,7 +793,8 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     assert(
         verify_dg2_hash_in_client_data(salted_dg2_hash.value, client_data),
         "Failed to verify dg2_hash in client_data",
-    );`}
+    );`
+    }
 
     // Verify the integrity token
     let parsed_integrity_token = parse_integrity_token(integrity_token);
@@ -708,14 +803,18 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         integrity_token_response.environment == environment,
         "Failed to verify integrity token environment",
     );
-    ${attested ? `// The date is the integrity token's, issued with the attestation, so the outer proof's
+    ${
+      attested
+        ? `// The date is the integrity token's, issued with the attestation, so the outer proof's
     // recency check measures the face match, not when this proof was made
     assert(current_date == integrity_token_response.timestamp, "Date is not the integrity token's");
-` : `assert(
+`
+        : `assert(
         is_integrity_token_fresh(integrity_token_response.timestamp, current_date),
         "Integrity token is too old for the current date",
     );
-`}
+`
+    }
     // Verify the signature over the integrity token
     let (play_integrity_public_key_x, play_integrity_public_key_y) = split_array(play_integrity_public_key);
     assert(
@@ -729,14 +828,17 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         "Failed to verify nonce from integrity token",
     );
 
-    ${attested ? `let (comm_out, _private_nullifier) = commit_to_disclosure_attested(
+    ${
+      attested
+        ? `let (comm_out, _private_nullifier) = commit_to_disclosure_attested(
         salted_dg1,
         expiry_date_salt,
         dg2_hash_salt,
         SaltedValue::from_value(dg2_hash_salt, SHA256_IDENTIFIER),
         private_nullifier_salt,
         expected_digest,
-    );` : `// Facematch circuit does not use OPRF proof. Pass a zero OPRF proof so nullify skips OPRF verification.
+    );`
+        : `// Facematch circuit does not use OPRF proof. Pass a zero OPRF proof so nullify skips OPRF verification.
     let zero_oprf_proof = commitment::OPRFProof {
         pk: commitment::BabyJubJubPoint { x: 0, y: 0 },
         dlog_e: 0,
@@ -756,12 +858,23 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         service_subscope,
         nullifier_secret,
         zero_oprf_proof,
-    );`}
+    );`
+    }
 
     let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     let play_integrity_public_key_hash = poseidon2_hash_packed(play_integrity_public_key, play_integrity_public_key.len());
+    ${
+      address
+        ? `let core = AddressCore {
+        verification_method,
+        holder_link,
+        anchors: attested_anchors(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, revocation_root),
+    };
     let param_commitment =
-        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);
+        ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(committed_inputs(core, disclose, address, location));`
+        : `let param_commitment =
+        ${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}(root_key_leaf, environment, app_id_hash, play_integrity_public_key_hash, facematch_mode, revocation_root);`
+    }
 
     ${attested ? "(comm_out, param_commitment, VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID)" : "(param_commitment, nullifier_type, nullifier, oprf_pk_hash)"}
 }
@@ -1461,9 +1574,14 @@ function generateFaceMatchAndroidCircuit(
     intermediate_signature_algorithms,
     evm,
     unconstrained,
-  )  
+  )
   const intermediate_certificates_count = intermediate_signature_algorithms.length
-  const intermediate_certificates_str = intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }) => `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`).join("_")
+  const intermediate_certificates_str = intermediate_signature_algorithms
+    .map(
+      ({ signature_algorithm, hash_algorithm, bit_size }) =>
+        `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`,
+    )
+    .join("_")
   const name = `facematch_android_rk_${root_signature_algorithm}_ik_count_${intermediate_certificates_count}_${intermediate_certificates_str}${evm ? "_evm" : ""}`
   const relativePath = `../../../../../../${"../".repeat(intermediate_certificates_count)}`
   const nargoFile = NARGO_TEMPLATE(name, [
@@ -1475,7 +1593,12 @@ function generateFaceMatchAndroidCircuit(
     { name: "commitment", path: `${relativePath}lib/commitment/scoped-nullifier` },
     { name: "utils", path: `${relativePath}lib/utils` },
   ])
-  const intermediate_certificates_path = intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }) => `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`).join("/")
+  const intermediate_certificates_path = intermediate_signature_algorithms
+    .map(
+      ({ signature_algorithm, hash_algorithm, bit_size }) =>
+        `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`,
+    )
+    .join("/")
   const folderPath = `./src/noir/bin/facematch/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates_path}${evm ? "/evm" : "/standard"}`
   const noirFilePath = `${folderPath}/src/main.nr`
   const nargoFilePath = `${folderPath}/Nargo.toml`
@@ -1496,9 +1619,18 @@ function generateAttestedIdAndroidCircuit(
   evm: boolean = false,
   unconstrained: boolean = false,
 ) {
-  const noirFile = FACEMATCH_ANDROID_TEMPLATE(root_signature_algorithm, intermediate_signature_algorithms, evm, unconstrained, true)
+  const noirFile = FACEMATCH_ANDROID_TEMPLATE(
+    root_signature_algorithm,
+    intermediate_signature_algorithms,
+    evm,
+    unconstrained,
+    true,
+  )
   const intermediate_certificates_count = intermediate_signature_algorithms.length
-  const intermediate_certificates = intermediate_signature_algorithms.map(({ signature_algorithm, hash_algorithm, bit_size }) => `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`)
+  const intermediate_certificates = intermediate_signature_algorithms.map(
+    ({ signature_algorithm, hash_algorithm, bit_size }) =>
+      `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`,
+  )
   const name = `attested_id_android_rk_${root_signature_algorithm}_ik_count_${intermediate_certificates_count}_${intermediate_certificates.join("_")}${evm ? "_evm" : ""}`
   const relativePath = `../../../../../../${"../".repeat(intermediate_certificates_count)}`
   const nargoFile = NARGO_TEMPLATE(name, [
@@ -1512,6 +1644,54 @@ function generateAttestedIdAndroidCircuit(
   const folderPath = `./src/noir/bin/attested_id/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates.join("/")}/${evm ? "evm" : "standard"}`
   const noirFilePath = `${folderPath}/src/main.nr`
   const nargoFilePath = `${folderPath}/Nargo.toml`
+  ensureDirectoryExistence(noirFilePath)
+  fs.writeFileSync(noirFilePath, noirFile)
+  ensureDirectoryExistence(nargoFilePath)
+  fs.writeFileSync(nargoFilePath, nargoFile)
+  generatedCircuits.push({ name, path: folderPath })
+}
+
+function generateAddressAttestedAndroidCircuit(
+  root_signature_algorithm: "rsa" | "ecdsa",
+  intermediate_signature_algorithms: {
+    signature_algorithm: "rsa" | "ecdsa"
+    bit_size: number
+    hash_algorithm: "sha1" | "sha224" | "sha256" | "sha384" | "sha512"
+  }[],
+  evm: boolean = false,
+  unconstrained: boolean = false,
+) {
+  const noirFile = FACEMATCH_ANDROID_TEMPLATE(
+    root_signature_algorithm,
+    intermediate_signature_algorithms,
+    evm,
+    unconstrained,
+    false,
+    true,
+  )
+
+  const intermediate_certificates_count = intermediate_signature_algorithms.length
+  const intermediate_certificates = intermediate_signature_algorithms.map(
+    ({ signature_algorithm, hash_algorithm, bit_size }) =>
+      `ik_${signature_algorithm === "rsa" ? "rsa_" : "ecdsa_p"}${bit_size}_${hash_algorithm}`,
+  )
+  const name = `address_attested_android_rk_${root_signature_algorithm}_ik_count_${intermediate_certificates_count}_${intermediate_certificates.join("_")}${evm ? "_evm" : ""}`
+  const relativePath = `../../../../../../../${"../".repeat(intermediate_certificates_count)}`
+  const nargoFile = NARGO_TEMPLATE(name, [
+    { name: "facematch", path: `${relativePath}lib/facematch` },
+    { name: "proof_of_address", path: `${relativePath}lib/proof-of-address` },
+    { name: "sig_check_rsa", path: `${relativePath}lib/sig-check/rsa` },
+    { name: "sig_check_ecdsa", path: `${relativePath}lib/sig-check/ecdsa` },
+    { name: "data_check_tbs_pubkey", path: `${relativePath}lib/data-check/tbs-pubkey` },
+    { name: "data_check_expiry", path: `${relativePath}lib/data-check/expiry` },
+    { name: "commitment", path: `${relativePath}lib/commitment/scoped-nullifier` },
+    { name: "utils", path: `${relativePath}lib/utils` },
+  ])
+
+  const folderPath = `./src/noir/bin/address/attested/android/rk_${root_signature_algorithm}/ik_count_${intermediate_certificates_count}/${intermediate_certificates.join("/")}/${evm ? "evm" : "standard"}`
+  const noirFilePath = `${folderPath}/src/main.nr`
+  const nargoFilePath = `${folderPath}/Nargo.toml`
+
   ensureDirectoryExistence(noirFilePath)
   fs.writeFileSync(noirFilePath, noirFile)
   ensureDirectoryExistence(nargoFilePath)
@@ -1536,7 +1716,10 @@ function generateOuterCircuit(disclosure_proofs_count: number, unconstrained: bo
   generatedCircuits.push({ name, path: folderPath })
 }
 
-function generateOuterAttestedCircuit(disclosure_proofs_count: number, unconstrained: boolean = false) {
+function generateOuterAttestedCircuit(
+  disclosure_proofs_count: number,
+  unconstrained: boolean = false,
+) {
   const noirFile = OUTER_ATTESTED_CIRCUIT_TEMPLATE(disclosure_proofs_count, unconstrained)
   const name = `outer_attested_id_count_${disclosure_proofs_count + 1}`
   const nargoFile = NARGO_TEMPLATE(name, [
@@ -1553,7 +1736,10 @@ function generateOuterAttestedCircuit(disclosure_proofs_count: number, unconstra
   generatedCircuits.push({ name, path: folderPath })
 }
 
-function generateOuterAadhaarCircuit(disclosure_proofs_count: number, unconstrained: boolean = false) {
+function generateOuterAadhaarCircuit(
+  disclosure_proofs_count: number,
+  unconstrained: boolean = false,
+) {
   const noirFile = OUTER_AADHAAR_CIRCUIT_TEMPLATE(disclosure_proofs_count, unconstrained)
   const name = `outer_aadhaar_count_${disclosure_proofs_count + 1}`
   const nargoFile = NARGO_TEMPLATE(name, [
@@ -1697,8 +1883,16 @@ const generateDataIntegrityCheckCircuits = ({
   })
 }
 
-const generateFaceMatchAndroidCircuits = ({ unconstrained = false }: { unconstrained: boolean }) => {
-  const intermediate_signature_algorithms: { signature_algorithm: "ecdsa" | "rsa"; hash_algorithm: "sha256" | "sha384"; bit_size: number }[] = [
+const generateFaceMatchAndroidCircuits = ({
+  unconstrained = false,
+}: {
+  unconstrained: boolean
+}) => {
+  const intermediate_signature_algorithms: {
+    signature_algorithm: "ecdsa" | "rsa"
+    hash_algorithm: "sha256" | "sha384"
+    bit_size: number
+  }[] = [
     { signature_algorithm: "ecdsa", hash_algorithm: "sha256", bit_size: 256 },
     { signature_algorithm: "ecdsa", hash_algorithm: "sha384", bit_size: 384 },
     { signature_algorithm: "ecdsa", hash_algorithm: "sha256", bit_size: 384 },
@@ -1728,7 +1922,34 @@ const generateFaceMatchAndroidCircuits = ({ unconstrained = false }: { unconstra
         intermediate_signature_algorithms.forEach((b) => {
           generateAttestedIdAndroidCircuit(root_signature_algorithm, [a, b], evm, unconstrained)
           intermediate_signature_algorithms.forEach((c) => {
-            generateAttestedIdAndroidCircuit(root_signature_algorithm, [a, b, c], evm, unconstrained)
+            generateAttestedIdAndroidCircuit(
+              root_signature_algorithm,
+              [a, b, c],
+              evm,
+              unconstrained,
+            )
+          })
+        })
+      })
+    })
+    // Attested addresses, the EVM ones committing their parameters with SHA-256
+    ;[false, true].forEach((evm) => {
+      intermediate_signature_algorithms.forEach((a) => {
+        generateAddressAttestedAndroidCircuit(root_signature_algorithm, [a], evm, unconstrained)
+        intermediate_signature_algorithms.forEach((b) => {
+          generateAddressAttestedAndroidCircuit(
+            root_signature_algorithm,
+            [a, b],
+            evm,
+            unconstrained,
+          )
+          intermediate_signature_algorithms.forEach((c) => {
+            generateAddressAttestedAndroidCircuit(
+              root_signature_algorithm,
+              [a, b, c],
+              evm,
+              unconstrained,
+            )
           })
         })
       })
@@ -1910,7 +2131,9 @@ const compileCircuitsWithNargo = async ({
   await Promise.all(promises)
 
   if (failedCircuits.length > 0) {
-    console.error(`Failed to compile ${failedCircuits.length} circuits: ${failedCircuits.join(", ")}`)
+    console.error(
+      `Failed to compile ${failedCircuits.length} circuits: ${failedCircuits.join(", ")}`,
+    )
     process.exit(1)
   }
 

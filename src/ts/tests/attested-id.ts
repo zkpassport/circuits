@@ -546,12 +546,26 @@ function androidKeyDescription(appId: string): Uint8Array {
 export async function buildAndroidAttestedIdInputs(
   opts: AttestationOptions & { currentDate: number },
 ) {
+  const { clientData, inputs } = attestedIdBaseInputs(opts)
+  const attestation = await buildAndroidKeyAttestation(clientData, CLIENT_DATA_MAX_LEN, opts)
+  return { ...attestation, inputs: { ...attestation.inputs, ...inputs } }
+}
+
+/**
+ * A synthetic Android attestation of client data: a P-384 root, one P-256 intermediate, a key
+ * attestation credential certificate and a Play Integrity token that meets every check, so the
+ * environment is production. The inputs of an Android attestation circuit with that chain.
+ */
+export async function buildAndroidKeyAttestation(
+  clientData: Uint8Array,
+  clientDataMaxLen: number,
+  opts: { appId?: string; currentDate: number },
+) {
   const appId = opts.appId ?? ANDROID_APP_ID
   const root = Key.p384("android root")
   const intermediate = Key.p256("android intermediate")
   const credential = Key.p256("android credential")
   const playIntegrity = Key.p256("play integrity")
-  const { clientData, inputs } = attestedIdBaseInputs(opts)
 
   const intermediateTbs = tbsCertificate({
     issuer: "Test Key Attestation Root",
@@ -599,7 +613,6 @@ export async function buildAndroidAttestedIdInputs(
     inputs: {
       ...(await getEmptyRevocationInputs(1)),
       current_date: opts.currentDate,
-      ...inputs,
       root_key: Array.from(root.publicKey),
       intermediate_1_key: Array.from(intermediate.publicKey),
       intermediate_1_tbs: pad(intermediateTbs, 700),
@@ -607,7 +620,7 @@ export async function buildAndroidAttestedIdInputs(
       credential_key: Array.from(credential.publicKey),
       credential_tbs: pad(credentialTbs, CREDENTIAL_TBS_MAX_LEN),
       credential_sig: Array.from(intermediate.sign(sha256(credentialTbs))),
-      client_data: pad(clientData, CLIENT_DATA_MAX_LEN),
+      client_data: pad(clientData, clientDataMaxLen),
       client_data_sig: Array.from(clientDataSig),
       environment: 1,
       app_id: pad(enc(appId), APP_ID_MAX_LEN),
