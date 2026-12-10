@@ -145,7 +145,10 @@ fn parse_dg2_hash_from_client_data<let CLIENT_DATA_LEN: u32>(
     let attestation_type = client_data[offset + 1];
     offset += 1 + attest_type_len; // length + content
     // Parse AttestationData [1] EXPLICIT FaceMatchAttestation
-    assert(client_data[offset] == 0xa1, "Expected [1] EXPLICIT tag for FaceMatchAttestation");
+    assert(
+        client_data[offset] == der::context_tag(1),
+        "Expected [1] EXPLICIT tag for FaceMatchAttestation",
+    );
     offset += 1; // tag
     // Handle long form length for AttestationData
     if (client_data[offset] & 0x80) != 0 {
@@ -247,7 +250,10 @@ pub fn get_facematch_mode_from_client_data<let CLIENT_DATA_LEN: u32>(
     let attest_type_len = client_data[offset] as u32;
     offset += 1 + attest_type_len; // length + content
     // Parse AttestationData [1] EXPLICIT FaceMatchAttestation
-    assert(client_data[offset] == 0xa1, "Expected [1] EXPLICIT tag for FaceMatchAttestation");
+    assert(
+        client_data[offset] == der::context_tag(1),
+        "Expected [1] EXPLICIT tag for FaceMatchAttestation",
+    );
     offset += 1; // tag
     // Handle long form length for AttestationData
     if (client_data[offset] & 0x80) != 0 {
