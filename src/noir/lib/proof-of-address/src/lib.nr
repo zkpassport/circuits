@@ -1,8 +1,9 @@
 // Code shared by the address circuits. A proof of address shows a residential address, tied to the
 // ID that the holder's other proofs come from. Each circuit checks the address's own source (a
 // chip, an Aadhaar QR code or a phone's attestation). This library checks the address's format and
-// builds what the proof commits to. The `attested` module reads and checks a phone's attestation of
-// an address.
+// builds what the proof commits to. Two modules hold what one source needs: `attested` reads and
+// checks a phone's attestation of an address, and `chip` finds the address in a chip's DG11 and
+// checks that eContent signs it.
 
 use poseidon::poseidon2::Poseidon2;
 use utils::constants::PROOF_TYPE_ADDRESS;
