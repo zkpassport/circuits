@@ -1,6 +1,7 @@
 use facematch::constants::{ATTESTATION_TYPE_ADDRESS, FACEMATCH_MODE_STRICT};
 
-/// The longest address client data: a 64-byte app version and two SHA-512 digests
+/// The longest address client data: a 64-byte app version and two SHA-512 digests, the hash of
+/// the ID's DG2 and the hash of the second document's portrait
 pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 
 /// What a device attests about an address: the ZKPassportAppAttest client data of the address
