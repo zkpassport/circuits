@@ -2,11 +2,17 @@
 // The real credential TBS below is captured from the `android_strict_mode_dev`
 // facematch fixture; its attestationApplicationId (in softwareEnforced) is
 // "app.zkpassport.zkpassport".
-use super::constants::ANDROID_REVOCATION_TREE_DEPTH;
-use super::{get_app_id_from_credential_tbs, get_tbs_serial_number};
-use super::revocation::{assert_serial_not_revoked, RevocationProof};
+use crate::constants::{APP_ATTEST_ENV_DEVELOPMENT, APP_ATTEST_ENV_PRODUCTION};
+use super::constants::{
+    ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, ANDROID_LEAF_REVOKED_SERIAL,
+    ANDROID_LEAF_VERIFIED_BOOT_KEY, ANDROID_REVOCATION_TREE_DEPTH, KM_SECURITY_LEVEL_STRONGBOX,
+    VERIFIED_BOOT_STATE_VERIFIED,
+};
+use super::{get_app_id_from_credential_tbs, get_key_description, get_tbs_serial_number};
+use super::hardware::{verify_app_signer, verify_hardware_device_state};
+use super::revocation::{assert_serial_not_revoked, get_tree_leaf, RevocationProof};
 use poseidon::poseidon2::Poseidon2;
-use utils::ordered_mt::OrderedMerkleTreeInclusionProof;
+use utils::{ordered_mt::OrderedMerkleTreeInclusionProof, poseidon2_hash_packed};
 
 global REAL_CREDENTIAL_TBS: [u8; 1000] = [
     48, 130, 2, 94, 160, 3, 2, 1, 2, 2, 1, 1, 48, 10, 6, 8, 42, 134, 72, 206, 61, 4, 3, 2, 48, 63,
@@ -109,9 +115,194 @@ fn test_get_tbs_serial_number_real_cert() {
     assert(get_tbs_serial_number(REAL_CREDENTIAL_TBS) == 1);
 }
 
+global REAL_VERIFIED_BOOT_KEY: [u8; 32] = [
+    0, 63, 26, 222, 157, 71, 110, 97, 43, 0, 242, 152, 62, 106, 215, 220, 209, 94, 106, 128, 204,
+    45, 187, 0, 141, 167, 214, 131, 158, 215, 58, 143,
+];
+global REAL_APP_SIGNING_DIGEST: [u8; 32] = [
+    250, 198, 23, 69, 220, 9, 3, 120, 111, 185, 237, 230, 42, 150, 43, 57, 159, 115, 72, 240, 187,
+    111, 137, 155, 131, 50, 102, 117, 145, 3, 59, 156,
+];
+global REAL_KEY_CREATION_TIMESTAMP: u64 = 1760459251;
+// Offsets within REAL_CREDENTIAL_TBS of the deviceLocked and verifiedBootState values
+global DEVICE_LOCKED_OFFSET: u32 = 534;
+global VERIFIED_BOOT_STATE_OFFSET: u32 = 537;
+
+#[test]
+fn test_get_key_description_real_cert() {
+    let description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    assert(description.attestation_security_level == KM_SECURITY_LEVEL_STRONGBOX);
+    assert(description.keymint_security_level == KM_SECURITY_LEVEL_STRONGBOX);
+    assert(description.verified_boot_key == REAL_VERIFIED_BOOT_KEY);
+    assert(description.device_locked);
+    assert(description.verified_boot_state == VERIFIED_BOOT_STATE_VERIFIED);
+    assert(description.key_creation_timestamp == REAL_KEY_CREATION_TIMESTAMP);
+    assert(description.app_signing_digest == REAL_APP_SIGNING_DIGEST);
+    let (expected, expected_len) = expected_app_id();
+    assert(description.app_id == expected);
+    assert(description.app_id_length == expected_len);
+}
+
+#[test]
+fn test_hardware_device_state_accepts_locked_oem_device() {
+    let description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+#[test(should_fail_with = "Bootloader must be locked")]
+fn test_hardware_device_state_rejects_unlocked_bootloader() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    tbs[DEVICE_LOCKED_OFFSET] = 0;
+    let description = get_key_description::<_, 32>(tbs);
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+#[test(should_fail_with = "OS must pass verified boot")]
+fn test_hardware_device_state_rejects_unverified_os() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    tbs[VERIFIED_BOOT_STATE_OFFSET] = 2;
+    let description = get_key_description::<_, 32>(tbs);
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+#[test(should_fail_with = "Attested key must live in a TEE or StrongBox")]
+fn test_hardware_device_state_rejects_software_key() {
+    let mut description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    description.keymint_security_level = 0;
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+// KeyMint's own enum has a software level of 100 above the two hardware ones
+#[test(should_fail_with = "Attested key must live in a TEE or StrongBox")]
+fn test_hardware_device_state_rejects_unknown_security_level() {
+    let mut description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    description.keymint_security_level = 100;
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+#[test(should_fail_with = "Key attestation must come from a TEE or StrongBox")]
+fn test_hardware_device_state_rejects_software_attestation() {
+    let mut description = get_key_description::<_, 32>(REAL_CREDENTIAL_TBS);
+    description.attestation_security_level = 0;
+    verify_hardware_device_state(description, 0, 0, [0; ANDROID_REVOCATION_TREE_DEPTH]);
+}
+
+// Root of a tree whose only leaf, at index 0 with zero siblings, is `value` typed `leaf_type`
+fn root_with(leaf_type: Field, value: [u8; 32]) -> Field {
+    let mut current = get_tree_leaf(leaf_type, poseidon2_hash_packed(value, 32));
+    for _ in 0..ANDROID_REVOCATION_TREE_DEPTH {
+        current = Poseidon2::hash([current, 0], 2);
+    }
+    current
+}
+
+#[test]
+fn test_hardware_device_state_accepts_allowlisted_self_signed_os() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    tbs[VERIFIED_BOOT_STATE_OFFSET] = 1;
+    let description = get_key_description::<_, 32>(tbs);
+    verify_hardware_device_state(
+        description,
+        root_with(ANDROID_LEAF_VERIFIED_BOOT_KEY, REAL_VERIFIED_BOOT_KEY),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "Verified boot key is not on the allowlist")]
+fn test_hardware_device_state_rejects_unknown_self_signed_os() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    tbs[VERIFIED_BOOT_STATE_OFFSET] = 1;
+    let description = get_key_description::<_, 32>(tbs);
+    verify_hardware_device_state(
+        description,
+        root_with(ANDROID_LEAF_VERIFIED_BOOT_KEY, [1; 32]),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+// A boot key must be listed as one: the same key listed as an app signer does not count
+#[test(should_fail_with = "Verified boot key is not on the allowlist")]
+fn test_hardware_device_state_rejects_boot_key_listed_under_another_type() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    tbs[VERIFIED_BOOT_STATE_OFFSET] = 1;
+    let description = get_key_description::<_, 32>(tbs);
+    verify_hardware_device_state(
+        description,
+        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_VERIFIED_BOOT_KEY),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test]
+fn test_app_signer_accepted_for_its_environment() {
+    verify_app_signer(
+        REAL_APP_SIGNING_DIGEST,
+        APP_ATTEST_ENV_DEVELOPMENT,
+        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "App signing certificate is not accepted for this environment")]
+fn test_development_app_signer_rejected_for_production() {
+    verify_app_signer(
+        REAL_APP_SIGNING_DIGEST,
+        APP_ATTEST_ENV_PRODUCTION,
+        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "App signing certificate is not accepted for this environment")]
+fn test_unknown_app_signer_rejected() {
+    verify_app_signer(
+        [7; 32],
+        APP_ATTEST_ENV_DEVELOPMENT,
+        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "Unknown environment")]
+fn test_app_signer_rejects_unknown_environment() {
+    verify_app_signer(
+        REAL_APP_SIGNING_DIGEST,
+        2,
+        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+// A rootOfTrust planted in the attacker-chosen attestationChallenge, claiming an unlocked
+// device, must not be read in place of the genuine one in hardwareEnforced
+#[test]
+fn test_get_key_description_ignores_planted_root_of_trust() {
+    let mut tbs = REAL_CREDENTIAL_TBS;
+    let planted: [u8; 8] = [0xBF, 0x85, 0x40, 0x05, 0x30, 0x03, 0x01, 0x01];
+    for i in 0..planted.len() {
+        tbs[CHALLENGE_CONTENT_OFFSET + i] = planted[i];
+    }
+    let description = get_key_description::<_, 32>(tbs);
+    assert(description.device_locked);
+    assert(description.verified_boot_key == REAL_VERIFIED_BOOT_KEY);
+}
+
 // An ordered tree holding the sentinels 0 and -1 around the revoked serials 5 and 9
 fn revocation_tree() -> (Field, [[Field; ANDROID_REVOCATION_TREE_DEPTH]; 4], [Field; 4]) {
-    let leaves: [Field; 4] = [0, 5, 9, -1];
+    let five = get_tree_leaf(ANDROID_LEAF_REVOKED_SERIAL, 5);
+    let nine = get_tree_leaf(ANDROID_LEAF_REVOKED_SERIAL, 9);
+    let leaves: [Field; 4] = if five.lt(nine) {
+        [0, five, nine, -1]
+    } else {
+        [0, nine, five, -1]
+    };
     let mut zero = 0;
     let mut zeros = [0; ANDROID_REVOCATION_TREE_DEPTH];
     for i in 0..ANDROID_REVOCATION_TREE_DEPTH {
@@ -149,15 +340,28 @@ fn revocation_proof(left_index: u32) -> (Field, RevocationProof) {
     (root, proof)
 }
 
+// Index of the leaf just below where `serial` would sit in the tree
+fn left_neighbour(serial: Field) -> u32 {
+    let (_, _, leaves) = revocation_tree();
+    let leaf = get_tree_leaf(ANDROID_LEAF_REVOKED_SERIAL, serial);
+    let mut index = 0;
+    for i in 0..3 {
+        if leaves[i].lt(leaf) {
+            index = i;
+        }
+    }
+    index
+}
+
 #[test]
 fn test_serial_not_revoked() {
-    let (root, proof) = revocation_proof(1);
+    let (root, proof) = revocation_proof(left_neighbour(7));
     assert_serial_not_revoked(root, 7, proof);
 }
 
 #[test(should_fail)]
 fn test_revoked_serial_rejected() {
-    let (root, proof) = revocation_proof(0);
+    let (root, proof) = revocation_proof(left_neighbour(5));
     assert_serial_not_revoked(root, 5, proof);
 }
 

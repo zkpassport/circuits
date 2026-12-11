@@ -10,7 +10,7 @@ import {
 } from "@zkpassport/utils"
 import { poseidon2HashAsync } from "@zkpassport/poseidon2"
 
-// Synthetic App Attest (iOS) and key attestation + Play Integrity (Android) inputs for the
+// Synthetic App Attest (iOS) and key attestation (Android) inputs for the
 // attested_id circuits. The root keys are circuit inputs, so a self-made chain proves.
 
 export const DG1_LENGTH = 95
@@ -18,7 +18,6 @@ export const CLIENT_DATA_MAX_LEN = 169
 const AUTH_DATA_MAX_LEN = 384
 const CREDENTIAL_TBS_MAX_LEN = 1000
 const APP_ID_MAX_LEN = 100
-const INTEGRITY_TOKEN_MAX_LENGTH = 1024
 const ATTESTATION_KEY_TYPE_APPLE = 1
 const ATTESTATION_KEY_TYPE_GOOGLE = 2
 const PROOF_TYPE_FACEMATCH = 10n
@@ -243,43 +242,112 @@ export async function calculateAttestedIdCommitment(
 
 const toHex = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`
 
-/**
- * The revocation tree with no revoked serials, and the proof that any serial between its two
- * sentinels is absent, as the Android circuits' `assert_serial_not_revoked` takes it
- */
-export async function getEmptyRevocationTree() {
-  const empty = [0n]
-  for (let level = 1; level < REVOCATION_TREE_DEPTH; level++) {
-    empty.push(await poseidon2HashAsync([empty[level - 1], empty[level - 1]]))
+// Leaf types of the tree the attestation revocation registry publishes
+export const ANDROID_LEAF_REVOKED_SERIAL = 1n
+export const ANDROID_LEAF_VERIFIED_BOOT_KEY = 2n
+export const ANDROID_LEAF_APP_SIGNER_PRODUCTION = 3n
+export const ANDROID_LEAF_APP_SIGNER_DEVELOPMENT = 4n
+// What the Android circuits commit in the integrity slot of the parameter commitment
+export const ANDROID_INTEGRITY_PUBLIC_KEY_HASH =
+  8544227306600425492560068004835614964118871262589609739238120993689090208159n
+
+type AndroidTreeEntry = { type: bigint; value: bigint | Uint8Array }
+
+const androidTreeLeaf = async ({ type, value }: AndroidTreeEntry) =>
+  poseidon2HashAsync([
+    type,
+    typeof value === "bigint" ? value : await packLeBytesAndHashPoseidon2(value),
+  ])
+
+/** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
+export function getTbsSerialNumber(tbs: ArrayLike<number>): bigint {
+  const header = (offset: number) => {
+    const first = Number(tbs[offset + 1])
+    const lengthBytes = first < 0x80 ? 0 : first & 0x7f
+    let length = lengthBytes ? 0 : first
+    for (let i = 0; i < lengthBytes; i++) length = length * 256 + Number(tbs[offset + 2 + i])
+    return { content: offset + 2 + lengthBytes, length }
   }
-  let root = await poseidon2HashAsync([0n, REVOCATION_TREE_UPPER_SENTINEL])
-  for (let level = 1; level < REVOCATION_TREE_DEPTH; level++) {
-    root = await poseidon2HashAsync([root, empty[level]])
+  let offset = header(0).content
+  if (Number(tbs[offset]) === 0xa0) {
+    const version = header(offset)
+    offset = version.content + version.length
   }
-  const upper = empty.slice(1).map(toHex)
-  return {
-    root,
-    proof: {
-      left: {
-        leaf: toHex(0n),
-        leaf_index: toHex(0n),
-        sibling_path: [toHex(REVOCATION_TREE_UPPER_SENTINEL), ...upper],
-      },
-      right: {
-        leaf: toHex(REVOCATION_TREE_UPPER_SENTINEL),
-        leaf_index: toHex(1n),
-        sibling_path: [toHex(0n), ...upper],
-      },
-    },
-  }
+  const serial = header(offset)
+  let value = 0n
+  for (let i = 0; i < serial.length; i++) value = value * 256n + BigInt(tbs[serial.content + i])
+  return value
 }
 
-/** Revocation inputs of an Android circuit with `count` intermediates, against the empty tree */
-export async function getEmptyRevocationInputs(count: number) {
-  const { root, proof } = await getEmptyRevocationTree()
-  const inputs: Record<string, unknown> = { revocation_root: toHex(root) }
-  for (let i = 1; i <= count; i++) inputs[`intermediate_${i}_revocation_proof`] = proof
-  return inputs
+/**
+ * The ordered tree of revoked serials, accepted verified boot keys and accepted app signers the
+ * Android circuits check a device against, with the proofs they take
+ */
+export async function getAndroidTree(entries: AndroidTreeEntry[]) {
+  const typed = await Promise.all(entries.map(androidTreeLeaf))
+  const sorted = typed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const layers: bigint[][] = [[0n, ...sorted, REVOCATION_TREE_UPPER_SENTINEL]]
+  const empty = [0n]
+  for (let level = 0; level < REVOCATION_TREE_DEPTH; level++) {
+    const next: bigint[] = []
+    for (let i = 0; i < layers[level].length; i += 2) {
+      next.push(
+        await poseidon2HashAsync([layers[level][i], layers[level][i + 1] ?? empty[level]]),
+      )
+    }
+    layers.push(next)
+    empty.push(await poseidon2HashAsync([empty[level], empty[level]]))
+  }
+  const path = (index: number) =>
+    Array.from({ length: REVOCATION_TREE_DEPTH }, (_, level) =>
+      toHex(layers[level][(index >> level) ^ 1] ?? empty[level]),
+    )
+  const inclusion = (index: number) => ({
+    leaf: toHex(layers[0][index]),
+    leaf_index: toHex(BigInt(index)),
+    sibling_path: path(index),
+  })
+  const root = layers[REVOCATION_TREE_DEPTH][0]
+
+  return {
+    root,
+    /** Shows a certificate serial is not revoked */
+    absence: async (serial: bigint) => {
+      const leaf = await androidTreeLeaf({ type: ANDROID_LEAF_REVOKED_SERIAL, value: serial })
+      const right = layers[0].findIndex((other) => other > leaf)
+      return { left: inclusion(right - 1), right: inclusion(right) }
+    },
+    /** Where an entry sits in the tree; an entry that is not there gets index 0's path */
+    membership: async (entry: AndroidTreeEntry) => {
+      const index = Math.max(layers[0].indexOf(await androidTreeLeaf(entry)), 0)
+      return { index: toHex(BigInt(index)), path: path(index) }
+    },
+    /** The tree inputs of an Android circuit for a device's certificate chain, signer and OS */
+    inputs: async function (device: {
+      intermediateTbs: ArrayLike<number>[]
+      signer: AndroidTreeEntry
+      bootKey?: Uint8Array
+    }) {
+      const inputs: Record<string, unknown> = { revocation_root: toHex(root) }
+      for (const [i, tbs] of device.intermediateTbs.entries()) {
+        inputs[`intermediate_${i + 1}_revocation_proof`] = await this.absence(
+          getTbsSerialNumber(tbs),
+        )
+      }
+      const signer = await this.membership(device.signer)
+      const bootKey = await this.membership({
+        type: ANDROID_LEAF_VERIFIED_BOOT_KEY,
+        value: device.bootKey ?? new Uint8Array(32),
+      })
+      return {
+        ...inputs,
+        app_signer_index: signer.index,
+        app_signer_path: signer.path,
+        boot_key_index: bootKey.index,
+        boot_key_path: bootKey.path,
+      }
+    },
+  }
 }
 
 type FacematchParams = {
@@ -329,7 +397,7 @@ export async function calculateAttestationParamCommitment(opts: {
   rootKey: Uint8Array
   environment: number
   appId: string
-  integrityPublicKey?: Uint8Array
+  integrityAnchor?: bigint
   mode: number
   revocationRoot?: bigint
 }): Promise<bigint> {
@@ -339,9 +407,7 @@ export async function calculateAttestationParamCommitment(opts: {
     ),
     environment: BigInt(opts.environment),
     appIdHash: await packLeBytesAndHashPoseidon2(enc(opts.appId)),
-    integrityAnchor: opts.integrityPublicKey
-      ? await packLeBytesAndHashPoseidon2(opts.integrityPublicKey)
-      : 0n,
+    integrityAnchor: opts.integrityAnchor ?? 0n,
     mode: BigInt(opts.mode),
     revocationRoot: opts.revocationRoot ?? 0n,
   })
@@ -467,39 +533,78 @@ export async function buildIosAttestedIdInputs(
 }
 
 export const ANDROID_APP_ID = "app.zkpassport.test"
-// base64url('{"alg":"ES256"}')
-const JWS_HEADER_BASE64 = "eyJhbGciOiJFUzI1NiJ9"
+export const ANDROID_SIGNING_DIGEST = sha256(enc("signing certificate"))
+export const ANDROID_BOOT_KEY = sha256(enc("verified boot key"))
 
-function androidKeyDescription(appId: string): Uint8Array {
+export const SECURITY_LEVEL_SOFTWARE = 0
+export const SECURITY_LEVEL_TRUSTED_ENVIRONMENT = 1
+export const VERIFIED_BOOT_STATE_VERIFIED = 0
+export const VERIFIED_BOOT_STATE_SELF_SIGNED = 1
+export const VERIFIED_BOOT_STATE_UNVERIFIED = 2
+
+export type AndroidDeviceState = {
+  securityLevel?: number
+  deviceLocked?: boolean
+  verifiedBootState?: number
+  /** The rootOfTrust goes in softwareEnforced, where the OS and not the secure chip writes it */
+  rootOfTrustInSoftware?: boolean
+}
+
+const bigEndian = (value: bigint) => {
+  const hex = value.toString(16)
+  const bytes = Buffer.from(hex.length % 2 ? `0${hex}` : hex, "hex")
+  return bytes[0] >= 0x80 ? concat(new Uint8Array([0]), bytes) : new Uint8Array(bytes)
+}
+
+function androidKeyDescription(appId: string, createdAt: number, state: AndroidDeviceState) {
+  const securityLevel = state.securityLevel ?? SECURITY_LEVEL_TRUSTED_ENVIRONMENT
   const attestationApplicationId = seq(
     set(seq(octets(enc(appId)), int(1))),
-    set(octets(sha256(enc("signing certificate")))),
+    set(octets(ANDROID_SIGNING_DIGEST)),
+  )
+  const rootOfTrust = tlv(
+    [0xbf, 0x85, 0x40],
+    seq(
+      octets(ANDROID_BOOT_KEY),
+      tlv(0x01, new Uint8Array([(state.deviceLocked ?? true) ? 0xff : 0x00])),
+      enumerated(state.verifiedBootState ?? VERIFIED_BOOT_STATE_VERIFIED),
+      octets(sha256(enc("verified boot hash"))),
+    ),
   )
   return seq(
     int(200),
-    enumerated(1),
+    enumerated(securityLevel),
     int(200),
-    enumerated(1),
+    enumerated(securityLevel),
     octets(sha256(enc("attestation challenge"))),
     octets(),
-    seq(tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId))),
-    seq(),
+    seq(
+      tlv([0xbf, 0x85, 0x3d], tlv(0x02, bigEndian(BigInt(createdAt) * 1000n))),
+      ...(state.rootOfTrustInSoftware ? [rootOfTrust] : []),
+      tlv([0xbf, 0x85, 0x45], octets(attestationApplicationId)),
+    ),
+    seq(...(state.rootOfTrustInSoftware ? [] : [rootOfTrust])),
   )
 }
 
 /**
  * Inputs for attested_id_android_rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256: a P-384 root, one P-256
- * intermediate, a key attestation credential certificate and a Play Integrity token that meets
- * every check, so the environment is production.
+ * intermediate and a key attestation credential certificate reporting a locked device that
+ * booted a verified OS, unless `device` says otherwise.
  */
 export async function buildAndroidAttestedIdInputs(
-  opts: AttestationOptions & { currentDate: number },
+  opts: AttestationOptions & {
+    currentDate: number
+    device?: AndroidDeviceState
+    // Verified boot keys the tree accepts for a user-installed OS
+    acceptedBootKeys?: Uint8Array[]
+    environment?: number
+  },
 ) {
   const appId = opts.appId ?? ANDROID_APP_ID
   const root = Key.p384("android root")
   const intermediate = Key.p256("android intermediate")
   const credential = Key.p256("android credential")
-  const playIntegrity = Key.p256("play integrity")
   const { clientData, inputs } = attestedIdBaseInputs(opts)
 
   const intermediateTbs = tbsCertificate({
@@ -513,40 +618,44 @@ export async function buildAndroidAttestedIdInputs(
     subject: "Android Keystore Key",
     signatureOid: OID_ECDSA_SHA256,
     subjectKey: credential,
-    extensions: [extension(OID_ANDROID_KEY_ATTESTATION, androidKeyDescription(appId))],
+    extensions: [
+      extension(
+        OID_ANDROID_KEY_ATTESTATION,
+        androidKeyDescription(appId, opts.currentDate, opts.device ?? {}),
+      ),
+    ],
   })
 
   const clientDataHash = await getClientDataHash(clientData)
   const clientDataSig = credential.sign(sha256(clientDataHash))
-  const nonce = Buffer.from(sha256(concat(clientDataHash, clientDataSig))).toString("base64url")
-  const token = JSON.stringify({
-    requestDetails: {
-      requestPackageName: appId,
-      timestampMillis: `${opts.currentDate * 1000}`,
-      nonce: `${nonce}=`,
-    },
-    appIntegrity: {
-      appRecognitionVerdict: "PLAY_RECOGNIZED",
-      packageName: appId,
-      certificateSha256Digest: ["c2lnbmluZyBjZXJ0aWZpY2F0ZQ"],
-      versionCode: "1",
-    },
-    deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] },
-    accountDetails: { appLicensingVerdict: "LICENSED" },
-    environmentDetails: { playProtectVerdict: "NO_ISSUES" },
-  }).replace("=", "\\u003d")
-  const tokenBytes = enc(token)
-  const signedPayload = enc(`${JWS_HEADER_BASE64}.${Buffer.from(tokenBytes).toString("base64url")}`)
+  const environment = opts.environment ?? 1
+  const signer = { type: ANDROID_LEAF_APP_SIGNER_PRODUCTION, value: ANDROID_SIGNING_DIGEST }
+  const tree = await getAndroidTree([
+    signer,
+    ...(opts.acceptedBootKeys ?? []).map((value) => ({
+      type: ANDROID_LEAF_VERIFIED_BOOT_KEY,
+      value,
+    })),
+  ])
 
-  const { root: revocationRoot } = await getEmptyRevocationTree()
   return {
     rootKey: root.publicKey,
     appId,
-    environment: 1,
-    playIntegrityPublicKey: playIntegrity.publicKey,
-    revocationRoot,
+    environment,
+    integrityAnchor: ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
+    revocationRoot: tree.root,
     inputs: {
-      ...(await getEmptyRevocationInputs(1)),
+      ...(await tree.inputs({
+        intermediateTbs: [intermediateTbs],
+        signer: {
+          type:
+            environment === 1
+              ? ANDROID_LEAF_APP_SIGNER_PRODUCTION
+              : ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+          value: ANDROID_SIGNING_DIGEST,
+        },
+        bootKey: ANDROID_BOOT_KEY,
+      })),
       current_date: opts.currentDate,
       ...inputs,
       root_key: Array.from(root.publicKey),
@@ -558,11 +667,8 @@ export async function buildAndroidAttestedIdInputs(
       credential_sig: Array.from(intermediate.sign(sha256(credentialTbs))),
       client_data: pad(clientData, CLIENT_DATA_MAX_LEN),
       client_data_sig: Array.from(clientDataSig),
-      environment: 1,
+      environment,
       app_id: pad(enc(appId), APP_ID_MAX_LEN),
-      integrity_token: pad(tokenBytes, INTEGRITY_TOKEN_MAX_LENGTH),
-      integrity_token_signature: Array.from(playIntegrity.sign(sha256(signedPayload))),
-      play_integrity_public_key: Array.from(playIntegrity.publicKey),
     },
   }
 }

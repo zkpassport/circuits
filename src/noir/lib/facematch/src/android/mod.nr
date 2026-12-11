@@ -9,7 +9,7 @@ use utils::{
 };
 
 pub mod constants;
-pub mod token;
+pub mod hardware;
 pub mod revocation;
 use constants::{ANDROID_KEY_ORIGIN_GENERATED, OID_ANDROID_KEY_ATTESTATION};
 pub mod tests;
@@ -61,10 +61,20 @@ fn expect_enter<let N: u32>(tbs: [u8; N], pos: u32, tag: u8) -> u32 {
     enter_element(tbs, pos)
 }
 
-/// Bounds of the softwareEnforced authorization list of the Android KeyDescription
+/// Bounds of the two authorization lists of the Android KeyDescription, and the security
+/// levels it reports for the attestation and for the key.
 struct KeyDescriptionLayout {
+    attestation_security_level: u8,
+    keymint_security_level: u8,
     software_enforced_start: u32,
     software_enforced_end: u32,
+    hardware_enforced_start: u32,
+    hardware_enforced_end: u32,
+}
+
+fn read_enumerated<let N: u32>(tbs: [u8; N], pos: u32) -> u8 {
+    assert((tbs[pos] == 0x0A) & (tbs[pos + 1] == 0x01), "expected a one-byte ENUMERATED");
+    tbs[pos + 2]
 }
 
 /// Walks the KeyDescription structurally. The attestation OID is anchored on its first
@@ -89,9 +99,14 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     assert(description_end <= TBS_MAX_LEN, "KeyDescription exceeds certificate bounds");
     p = expect_enter(tbs, p, 0x30);
 
-    for _ in 0..6 {
-        p = skip_element(tbs, p);
-    }
+    p = skip_element(tbs, p);
+    let attestation_security_level = read_enumerated(tbs, p);
+    p = skip_element(tbs, p);
+    p = skip_element(tbs, p);
+    let keymint_security_level = read_enumerated(tbs, p);
+    p = skip_element(tbs, p);
+    p = skip_element(tbs, p);
+    p = skip_element(tbs, p);
 
     assert(tbs[p] == 0x30, "softwareEnforced SEQUENCE not found");
     let (sw_len, sw_consumed) = read_der_length(tbs, p + 1);
@@ -99,7 +114,21 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     let software_enforced_end = software_enforced_start + sw_len;
     assert(software_enforced_end <= description_end, "softwareEnforced exceeds KeyDescription");
 
-    KeyDescriptionLayout { software_enforced_start, software_enforced_end }
+    p = software_enforced_end;
+    assert(tbs[p] == 0x30, "hardwareEnforced SEQUENCE not found");
+    let (hw_len, hw_consumed) = read_der_length(tbs, p + 1);
+    let hardware_enforced_start = p + 1 + hw_consumed;
+    let hardware_enforced_end = hardware_enforced_start + hw_len;
+    assert(hardware_enforced_end <= description_end, "hardwareEnforced exceeds KeyDescription");
+
+    KeyDescriptionLayout {
+        attestation_security_level,
+        keymint_security_level,
+        software_enforced_start,
+        software_enforced_end,
+        hardware_enforced_start,
+        hardware_enforced_end,
+    }
 }
 
 /// Finds the entry with a three-byte context tag in an authorization list, stepping from tag
@@ -126,13 +155,14 @@ fn find_authorization_entry<let N: u32>(tbs: [u8; N], start: u32, end: u32, tag:
     content_offset
 }
 
-/// Reads the package name from the attestationApplicationId [709] in softwareEnforced.
+/// Reads the attestationApplicationId [709] from softwareEnforced, where Keystore records the
+/// package name and the digest of the certificate the APK is signed with.
 /// Framing: OCTET STRING -> SEQUENCE -> SET OF AttestationPackageInfo -> SEQUENCE ->
-/// packageName OCTET STRING.
+/// packageName OCTET STRING, then the SET OF signatureDigests.
 fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
     tbs: [u8; TBS_MAX_LEN],
     layout: KeyDescriptionLayout,
-) -> ([u8; APP_ID_MAX_LEN], u32) {
+) -> ([u8; APP_ID_MAX_LEN], u32, [u8; 32]) {
     let mut q = find_authorization_entry(
         tbs,
         layout.software_enforced_start,
@@ -141,6 +171,7 @@ fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>
     );
     q = expect_enter(tbs, q, 0x04);
     q = expect_enter(tbs, q, 0x30);
+    let packages_offset = q;
     q = expect_enter(tbs, q, 0x31);
     q = expect_enter(tbs, q, 0x30);
     assert(tbs[q] == 0x04, "packageName OCTET STRING not found");
@@ -156,13 +187,104 @@ fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>
         }
     }
 
-    (app_id, app_id_length)
+    let mut d = skip_element(tbs, packages_offset);
+    d = expect_enter(tbs, d, 0x31);
+    assert((tbs[d] == 0x04) & (tbs[d + 1] == 32), "signature digest must be a SHA-256 digest");
+    assert(d + 2 + 32 <= layout.software_enforced_end, "signature digest exceeds softwareEnforced");
+    let mut signing_digest = [0u8; 32];
+    for i in 0..32 {
+        signing_digest[i] = tbs[d + 2 + i];
+    }
+
+    (app_id, app_id_length, signing_digest)
 }
 
 pub fn get_app_id_from_credential_tbs<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
     tbs: [u8; TBS_MAX_LEN],
 ) -> ([u8; APP_ID_MAX_LEN], u32) {
-    get_attestation_application_id(tbs, get_key_description_layout(tbs))
+    let layout = get_key_description_layout(tbs);
+    let (app_id, app_id_length, _) = get_attestation_application_id(tbs, layout);
+    (app_id, app_id_length)
+}
+
+/// What the Android key attestation says about the device and the app, read from the
+/// credential certificate. `device_locked` and `verified_boot_*` come from hardwareEnforced;
+/// the package name, signing digest and key creation time from softwareEnforced, which the OS
+/// fills in, so they hold only once the boot state shows the OS is genuine.
+pub struct AndroidKeyDescription<let APP_ID_MAX_LEN: u32> {
+    pub attestation_security_level: u8,
+    pub keymint_security_level: u8,
+    pub verified_boot_key: [u8; 32],
+    pub device_locked: bool,
+    pub verified_boot_state: u8,
+    /// Unix seconds
+    pub key_creation_timestamp: u64,
+    pub app_id: [u8; APP_ID_MAX_LEN],
+    pub app_id_length: u32,
+    pub app_signing_digest: [u8; 32],
+}
+
+/// Reads creationDateTime [701], milliseconds since the epoch, as unix seconds
+fn read_creation_timestamp<let N: u32>(tbs: [u8; N], pos: u32) -> u64 {
+    assert(tbs[pos] == 0x02, "creationDateTime INTEGER not found");
+    let len = tbs[pos + 1] as u32;
+    assert((len >= 1) & (len <= 8), "creationDateTime too long");
+    assert(tbs[pos + 2] < 0x80, "creationDateTime must be positive");
+    let mut millis: u64 = 0;
+    for i in 0..8 {
+        if i < len {
+            millis = millis * 256 + tbs[pos + 2 + i] as u64;
+        }
+    }
+    millis / 1000
+}
+
+pub fn get_key_description<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
+    tbs: [u8; TBS_MAX_LEN],
+) -> AndroidKeyDescription<APP_ID_MAX_LEN> {
+    let layout = get_key_description_layout(tbs);
+    let (app_id, app_id_length, app_signing_digest) = get_attestation_application_id(tbs, layout);
+
+    // rootOfTrust [704]: SEQUENCE { verifiedBootKey OCTET STRING, deviceLocked BOOLEAN,
+    // verifiedBootState ENUMERATED, verifiedBootHash OCTET STRING }
+    let mut r = find_authorization_entry(
+        tbs,
+        layout.hardware_enforced_start,
+        layout.hardware_enforced_end,
+        [0xBF, 0x85, 0x40],
+    );
+    r = expect_enter(tbs, r, 0x30);
+    assert((tbs[r] == 0x04) & (tbs[r + 1] == 32), "verifiedBootKey must be 32 bytes");
+    let mut verified_boot_key = [0u8; 32];
+    for i in 0..32 {
+        verified_boot_key[i] = tbs[r + 2 + i];
+    }
+    r += 34;
+    assert((tbs[r] == 0x01) & (tbs[r + 1] == 0x01), "deviceLocked BOOLEAN not found");
+    let device_locked = tbs[r + 2] != 0;
+    r += 3;
+    let verified_boot_state = read_enumerated(tbs, r);
+    assert(r + 3 <= layout.hardware_enforced_end, "rootOfTrust exceeds hardwareEnforced");
+
+    let creation_offset = find_authorization_entry(
+        tbs,
+        layout.software_enforced_start,
+        layout.software_enforced_end,
+        [0xBF, 0x85, 0x3D],
+    );
+    let key_creation_timestamp = read_creation_timestamp(tbs, creation_offset);
+
+    AndroidKeyDescription {
+        attestation_security_level: layout.attestation_security_level,
+        keymint_security_level: layout.keymint_security_level,
+        verified_boot_key,
+        device_locked,
+        verified_boot_state,
+        key_creation_timestamp,
+        app_id,
+        app_id_length,
+        app_signing_digest,
+    }
 }
 
 /// Reads the serial number of a certificate from its TBS, as an integer. Serials are at most
