@@ -38,12 +38,17 @@ pub type SHA256Digest = [u8; SHA256_DIGEST_LENGTH];
 pub type SHA384Digest = [u8; SHA384_DIGEST_LENGTH];
 pub type SHA512Digest = [u8; SHA512_DIGEST_LENGTH];
 
+pub struct BabyJubJubPoint {
+    pub x: Field,
+    pub y: Field,
+}
+
 pub struct OPRFProof {
-    pub pk: babyjubjub::BabyJubJubPoint,
+    pub pk: BabyJubJubPoint,
     pub dlog_e: Field,
     pub dlog_s: Field,
-    pub response_blinded: babyjubjub::BabyJubJubPoint,
-    pub response: babyjubjub::BabyJubJubPoint,
+    pub response_blinded: BabyJubJubPoint,
+    pub response: BabyJubJubPoint,
     pub beta: Field,
 }
 

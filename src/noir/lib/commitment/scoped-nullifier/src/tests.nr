@@ -1,5 +1,4 @@
 use super::nullify;
-use babyjubjub::BabyJubJubPoint;
 use common::hash_salt_dg1_dg2_hash_private_nullifier;
 use utils::{
     constants::{
@@ -7,27 +6,27 @@ use utils::{
         SALTED_MOCK_NULLIFIER, SALTED_NULLIFIER, SAMPLE_DG1, SHA256_IDENTIFIER,
     },
     get_expiry_date_from_mrz,
-    types::{OPRFProof, SaltedValue},
+    types::{BabyJubJubPoint, OPRFProof, SaltedValue},
 };
 
 // Sample OPRF proof values from https://github.com/TaceoLabs/oprf-nr/blob/main/oprf_example/src/main.nr
 // The OPRF input (preimage) is 42, and the output is the nullifier_secret below
 fn sample_oprf_proof() -> OPRFProof {
     OPRFProof {
-        pk: BabyJubJubPoint::new(
-            5710999305174746446129006558187982651929018212457711080538180123406991257834,
-            14822830093014637273720066510303560520096190665043878041612158237057634974510,
-        ),
+        pk: BabyJubJubPoint {
+            x: 5710999305174746446129006558187982651929018212457711080538180123406991257834,
+            y: 14822830093014637273720066510303560520096190665043878041612158237057634974510,
+        },
         dlog_e: 21651611782908870028415356680205912578677611779857889287526859934595727462023,
         dlog_s: 813348544856521250944635798658236115440111721634739064595636884345549099749,
-        response_blinded: BabyJubJubPoint::new(
-            3155679112931956901250628220045483261937665592711481372076828199008185725288,
-            2295756075485931574186491588789693245723103184777309603040062940469350270432,
-        ),
-        response: BabyJubJubPoint::new(
-            8239981253288452954319423631647803967161484725248664916163883751103616749641,
-            10909431257409573621736924846505941126161080693380329853422959666368005023270,
-        ),
+        response_blinded: BabyJubJubPoint {
+            x: 3155679112931956901250628220045483261937665592711481372076828199008185725288,
+            y: 2295756075485931574186491588789693245723103184777309603040062940469350270432,
+        },
+        response: BabyJubJubPoint {
+            x: 8239981253288452954319423631647803967161484725248664916163883751103616749641,
+            y: 10909431257409573621736924846505941126161080693380329853422959666368005023270,
+        },
         beta: 63865932500786004558985758765891911620034145599124743624338496685411118977,
     }
 }
@@ -38,11 +37,11 @@ global SAMPLE_OPRF_OUTPUT: Field =
 
 fn zero_oprf_proof() -> OPRFProof {
     OPRFProof {
-        pk: BabyJubJubPoint::new(0, 0),
+        pk: BabyJubJubPoint { x: 0, y: 0 },
         dlog_e: 0,
         dlog_s: 0,
-        response_blinded: BabyJubJubPoint::new(0, 0),
-        response: BabyJubJubPoint::new(0, 0),
+        response_blinded: BabyJubJubPoint { x: 0, y: 0 },
+        response: BabyJubJubPoint { x: 0, y: 0 },
         beta: 0,
     }
 }
