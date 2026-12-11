@@ -27,5 +27,5 @@ fn main(
 
     // Compute the blinded query from the private nullifier
     let blinded = blinded_query(beta, salted_private_nullifier.value);
-    (blinded.x, blinded.y)
+    (blinded.x(), blinded.y())
 }
