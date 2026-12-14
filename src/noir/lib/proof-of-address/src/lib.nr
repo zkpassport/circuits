@@ -52,8 +52,18 @@ pub global ADDRESS_LOCATION: u8 = 3;
 pub global HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
 pub global HOLDER_LINK_FACE_MATCH: u8 = 2;
 
-/// The sub-record that every address proof commits: the verification method (100 for a chip, for
-/// example), how the address is tied to the ID, and the anchors
+/// How the address was verified, a two-byte value. The hundreds digit is the tier: 1 when the
+/// issuer signed the address, 2 when a phone attested that it read it from a document, 3 when a
+/// phone attested an address the user declared.
+pub global ADDRESS_METHOD_CHIP: u16 = 100;
+pub global ADDRESS_METHOD_AADHAAR: u16 = 101;
+pub global ADDRESS_METHOD_DOCUMENT_IOS: u16 = 200;
+pub global ADDRESS_METHOD_DOCUMENT_ANDROID: u16 = 201;
+pub global ADDRESS_METHOD_SELF_DECLARED_IOS: u16 = 300;
+pub global ADDRESS_METHOD_SELF_DECLARED_ANDROID: u16 = 301;
+
+/// The sub-record that every address proof commits: the verification method (an ADDRESS_METHOD_*
+/// value), how the address is tied to the ID, and the anchors
 pub struct AddressCore {
     pub verification_method: u16,
     pub holder_link: u8,
@@ -116,10 +126,11 @@ pub fn aadhaar_anchors(certificate_registry_root: Field) -> [u8; ANCHORS_LEN] {
     anchors
 }
 
-/// Whether a verification method is a self-declared address (300-399), the only kind that carries
-/// a location reading
+/// Whether a verification method is a self-declared address, the only kind that carries a
+/// location reading
 fn is_self_declared(verification_method: u16) -> bool {
-    (verification_method >= 300) & (verification_method < 400)
+    (verification_method == ADDRESS_METHOD_SELF_DECLARED_IOS)
+        | (verification_method == ADDRESS_METHOD_SELF_DECLARED_ANDROID)
 }
 
 /// Check that an address is canonical: version 1, a length of 2 to 256 bytes, and zero padding, so
