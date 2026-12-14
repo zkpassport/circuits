@@ -11,8 +11,9 @@ use commitment::nullify;
 use common::normalize_dg2_hash;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
-    aadhaar_anchors, AddressCore, calculate_param_commitment_sha2, check_canonical_address,
-    committed_inputs, HOLDER_LINK_SAME_DOCUMENT, lines_to_canonical_address,
+    aadhaar_anchors, ADDRESS_METHOD_AADHAAR, AddressCore, calculate_param_commitment_sha2,
+    check_canonical_address, committed_inputs, HOLDER_LINK_SAME_DOCUMENT,
+    lines_to_canonical_address,
 };
 use sig_check_rsa::verify_signature;
 use utils::{
@@ -20,8 +21,6 @@ use utils::{
     get_expiry_date_from_mrz,
     types::{DG1Data, MRZExpiryDate, SaltedValue},
 };
-
-global VERIFICATION_METHOD_UIDAI_AADHAAR: u16 = 101;
 
 // 256 bytes of text in at most 11 fields, and the 10 delimiters between them
 global ADDRESS_FIELDS_MAX_LEN: u32 = 266;
@@ -132,7 +131,7 @@ fn main(
     );
 
     let core = AddressCore {
-        verification_method: VERIFICATION_METHOD_UIDAI_AADHAAR,
+        verification_method: ADDRESS_METHOD_AADHAAR,
         holder_link: HOLDER_LINK_SAME_DOCUMENT,
         anchors: aadhaar_anchors(certificate_registry_root),
     };
