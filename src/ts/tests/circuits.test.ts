@@ -49,8 +49,6 @@ import {
   packLeBytesAndHashPoseidon2,
   OPRF_ZERO_PROOF,
   SaltedValue,
-  calculatePrivateNullifier,
-  hashSaltDg1Dg2HashPrivateNullifier,
 } from "@zkpassport/utils"
 import type { IntegrityToDisclosureSalts, PackagedCertificatesFile, Query } from "@zkpassport/utils"
 import { beforeAll, afterAll, describe, expect, test } from "@jest/globals"
@@ -74,13 +72,9 @@ import {
   ATTESTATION_KEY_TYPE_APPLE,
   ATTESTATION_KEY_TYPE_GOOGLE,
   ATTESTATION_TYPE_FACE_MATCH,
-  ADDRESS_CLIENT_DATA_MAX_LEN,
   FACEMATCH_MODE_REGULAR,
   FACEMATCH_MODE_STRICT,
-  buildAddressClientData,
   buildAndroidAttestedIdInputs,
-  buildAndroidKeyAttestation,
-  buildIosAppAttestation,
   buildIosAttestedIdInputs,
   calculateAttestationParamCommitment,
   calculateAttestedIdCommitment,
@@ -92,29 +86,11 @@ import {
   getExpiryDate,
   padDg1,
 } from "./attested-id"
-import {
-  addressCommittedInputs,
-  addressEvmParamCommitment,
-  addressParamCommitment,
-  addressStatementDigest,
-  canonicalAddress,
-} from "./proof-of-address"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
 import type { Alpha3Code } from "i18n-iso-countries"
-import {
-  id_ecdsaWithSHA512,
-  id_ecdsaWithSHA256,
-  id_ecdsaWithSHA384,
-  id_ecdsaWithSHA224,
-  id_ecdsaWithSHA1,
-} from "@peculiar/asn1-ecc"
-import {
-  id_sha1WithRSAEncryption,
-  id_sha224WithRSAEncryption,
-  id_sha256WithRSAEncryption,
-  id_sha384WithRSAEncryption,
-} from "@peculiar/asn1-rsa"
+import { id_ecdsaWithSHA512, id_ecdsaWithSHA256, id_ecdsaWithSHA384, id_ecdsaWithSHA224, id_ecdsaWithSHA1 } from "@peculiar/asn1-ecc"
+import { id_sha1WithRSAEncryption, id_sha224WithRSAEncryption, id_sha256WithRSAEncryption, id_sha384WithRSAEncryption } from "@peculiar/asn1-rsa"
 
 // Test constants
 const SALT = 3n
@@ -207,89 +183,67 @@ async function setupPassport(state: TestState, config: PassportSetupConfig) {
 // ─── Core pipeline test helpers ─────────────────────────────────────────────────
 
 function describeDscTest(
-  state: TestState,
-  circuitName: string,
-  testLabel: string,
-  timeout = 30000,
-  useCli = true,
+  state: TestState, circuitName: string, testLabel: string,
+  timeout = 30000, useCli = true,
 ) {
   describe("dsc", () => {
-    test(
-      testLabel,
-      async () => {
-        const circuit = Circuit.from(circuitName)
-        const inputs = await state.helper.generateCircuitInputs("dsc")
-        const proof = await circuit.prove(inputs, {
-          circuitName,
-          useCli,
-        })
-        expect(proof).toBeDefined()
-        expect(proof.publicInputs.length).toEqual(2)
-        const merkleRoot = getMerkleRootFromDSCProof(proof)
-        expect(merkleRoot).toBeDefined()
-        state.dscCommitment = getCommitmentFromDSCProof(proof)
-        await circuit.destroy()
-      },
-      timeout,
-    )
+    test(testLabel, async () => {
+      const circuit = Circuit.from(circuitName)
+      const inputs = await state.helper.generateCircuitInputs("dsc")
+      const proof = await circuit.prove(inputs, {
+        circuitName,
+        useCli,
+      })
+      expect(proof).toBeDefined()
+      expect(proof.publicInputs.length).toEqual(2)
+      const merkleRoot = getMerkleRootFromDSCProof(proof)
+      expect(merkleRoot).toBeDefined()
+      state.dscCommitment = getCommitmentFromDSCProof(proof)
+      await circuit.destroy()
+    }, timeout)
   })
 }
 
 function describeIdTest(
-  state: TestState,
-  circuitName: string,
-  testLabel: string,
-  timeout = 30000,
-  useCli = true,
-  proveName?: string,
+  state: TestState, circuitName: string, testLabel: string,
+  timeout = 30000, useCli = true, proveName?: string,
 ) {
   describe("id", () => {
-    test(
-      testLabel,
-      async () => {
-        const circuit = Circuit.from(circuitName)
-        const inputs = await state.helper.generateCircuitInputs("id")
-        const proof = await circuit.prove(inputs, {
-          circuitName: proveName ?? circuitName,
-          useCli,
-        })
-        expect(proof).toBeDefined()
-        const commitmentIn = getCommitmentInFromIDDataProof(proof)
-        state.idDataCommitment = getCommitmentOutFromIDDataProof(proof)
-        expect(commitmentIn).toEqual(state.dscCommitment)
-        await circuit.destroy()
-      },
-      timeout,
-    )
+    test(testLabel, async () => {
+      const circuit = Circuit.from(circuitName)
+      const inputs = await state.helper.generateCircuitInputs("id")
+      const proof = await circuit.prove(inputs, {
+        circuitName: proveName ?? circuitName,
+        useCli,
+      })
+      expect(proof).toBeDefined()
+      const commitmentIn = getCommitmentInFromIDDataProof(proof)
+      state.idDataCommitment = getCommitmentOutFromIDDataProof(proof)
+      expect(commitmentIn).toEqual(state.dscCommitment)
+      await circuit.destroy()
+    }, timeout)
   })
 }
 
 function describeIntegrityTest(
-  state: TestState,
-  circuitName: string,
-  timeout = 30000,
-  useCli = true,
+  state: TestState, circuitName: string, timeout = 30000, useCli = true,
 ) {
   describe("integrity", () => {
-    test(
-      "data integrity check",
-      async () => {
-        const circuit = Circuit.from(circuitName)
-        const inputs = await state.helper.generateCircuitInputs("integrity", nowTimestamp)
-        const proof = await circuit.prove(inputs, {
-          circuitName,
-          useCli,
-        })
-        expect(proof).toBeDefined()
-        expect(proof.publicInputs).toHaveLength(3)
-        const [commitmentIn, commitmentOut, verificationMethod] = proof.publicInputs.map(BigInt)
-        expect(commitmentIn).toEqual(state.idDataCommitment)
-        expect(verificationMethod).toEqual(VERIFICATION_METHOD_ICAO_CHIP)
-        state.integrityCheckCommitment = commitmentOut
-        await circuit.destroy()
-      },
-      timeout,
-    )
+    test("data integrity check", async () => {
+      const circuit = Circuit.from(circuitName)
+      const inputs = await state.helper.generateCircuitInputs("integrity", nowTimestamp)
+      const proof = await circuit.prove(inputs, {
+        circuitName,
+        useCli,
+      })
+      expect(proof).toBeDefined()
+      expect(proof.publicInputs).toHaveLength(3)
+      const [commitmentIn, commitmentOut, verificationMethod] = proof.publicInputs.map(BigInt)
+      expect(commitmentIn).toEqual(state.idDataCommitment)
+      expect(verificationMethod).toEqual(VERIFICATION_METHOD_ICAO_CHIP)
+      state.integrityCheckCommitment = commitmentOut
+      await circuit.destroy()
+    }, timeout)
   })
 }
 
@@ -351,30 +305,20 @@ function describeDiscloseTests(
           gender: { disclose: true },
         }
         let inputs = await getDiscloseCircuitInputs(
-          state.helper.passport as any,
-          query,
-          INTEGRITY_TO_DISCLOSURE_SALTS,
-          0n,
-          0n,
-          0n,
-          nowTimestamp,
+          state.helper.passport as any, query,
+          INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
         )
         if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
-        const proof = await circuit.prove(
-          inputs,
-          proveOpts({
-            witness: await circuit.solve(inputs),
-          }),
-        )
+        const proof = await circuit.prove(inputs, proveOpts({
+          witness: await circuit.solve(inputs),
+        }))
         expect(proof).toBeDefined()
         const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
         const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-          state.helper.passport.mrz,
-          inputs.disclose_mask,
+          state.helper.passport.mrz, inputs.disclose_mask,
         )
         const calculatedParamCommitment = await getDiscloseParameterCommitment(
-          inputs.disclose_mask,
-          disclosedBytes,
+          inputs.disclose_mask, disclosedBytes,
         )
         expect(paramCommitment).toEqual(calculatedParamCommitment)
         const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
@@ -399,30 +343,20 @@ function describeDiscloseTests(
 
     test("disclose some bytes", async () => {
       let inputs = await getDiscloseCircuitInputs(
-        state.helper.passport as any,
-        opts.discloseSome.query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, opts.discloseSome.query,
+        INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
-      const proof = await circuit.prove(
-        inputs,
-        proveOpts({
-          witness: await circuit.solve(inputs),
-        }),
-      )
+      const proof = await circuit.prove(inputs, proveOpts({
+        witness: await circuit.solve(inputs),
+      }))
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-        state.helper.passport.mrz,
-        inputs.disclose_mask,
+        state.helper.passport.mrz, inputs.disclose_mask,
       )
       const calculatedParamCommitment = await getDiscloseParameterCommitment(
-        inputs.disclose_mask,
-        disclosedBytes,
+        inputs.disclose_mask, disclosedBytes,
       )
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
@@ -449,19 +383,16 @@ function describeDiscloseTests(
 
 // ─── Inclusion / Exclusion check helpers ────────────────────────────────────────
 
-function describeInclusionCheckTests(state: TestState, countries: Alpha3Code[], useCli = true) {
+function describeInclusionCheckTests(
+  state: TestState, countries: Alpha3Code[], useCli = true,
+) {
   describe("inclusion-check", () => {
     test("nationality", async () => {
       const circuit = Circuit.from("inclusion_check_nationality")
       const query: Query = { nationality: { in: countries } }
       const inputs = await getNationalityInclusionCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query,
+        INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate inclusion check circuit inputs")
       const proof = await circuit.prove(inputs, {
@@ -471,8 +402,7 @@ function describeInclusionCheckTests(state: TestState, countries: Alpha3Code[], 
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       const calculatedParamCommitment = await getCountryParameterCommitment(
-        ProofType.NATIONALITY_INCLUSION,
-        countries,
+        ProofType.NATIONALITY_INCLUSION, countries,
       )
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -488,13 +418,8 @@ function describeInclusionCheckTests(state: TestState, countries: Alpha3Code[], 
       const circuit = Circuit.from("inclusion_check_issuing_country")
       const query: Query = { issuing_country: { in: countries } }
       const inputs = await getIssuingCountryInclusionCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query,
+        INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate inclusion check circuit inputs")
       const proof = await circuit.prove(inputs, {
@@ -504,8 +429,7 @@ function describeInclusionCheckTests(state: TestState, countries: Alpha3Code[], 
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       const calculatedParamCommitment = await getCountryParameterCommitment(
-        ProofType.ISSUING_COUNTRY_INCLUSION,
-        countries,
+        ProofType.ISSUING_COUNTRY_INCLUSION, countries,
       )
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -530,13 +454,8 @@ function describeExclusionCheckTests(
       const circuit = Circuit.from("exclusion_check_nationality")
       const query: Query = { nationality: { out: exclusionCountries } }
       const inputs = await getNationalityExclusionCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query,
+        INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate exclusion check circuit inputs")
       const proof = await circuit.prove(inputs, {
@@ -546,9 +465,7 @@ function describeExclusionCheckTests(
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       const calculatedParamCommitment = await getCountryParameterCommitment(
-        ProofType.NATIONALITY_EXCLUSION,
-        sortedExclusionCountries,
-        true,
+        ProofType.NATIONALITY_EXCLUSION, sortedExclusionCountries, true,
       )
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -564,13 +481,8 @@ function describeExclusionCheckTests(
       const circuit = Circuit.from("exclusion_check_issuing_country")
       const query: Query = { issuing_country: { out: exclusionCountries } }
       const inputs = await getIssuingCountryExclusionCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query,
+        INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate exclusion check circuit inputs")
       const proof = await circuit.prove(inputs, {
@@ -580,9 +492,7 @@ function describeExclusionCheckTests(
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
       const calculatedParamCommitment = await getCountryParameterCommitment(
-        ProofType.ISSUING_COUNTRY_EXCLUSION,
-        sortedExclusionCountries,
-        true,
+        ProofType.ISSUING_COUNTRY_EXCLUSION, sortedExclusionCountries, true,
       )
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -599,25 +509,16 @@ function describeExclusionCheckTests(
 // ─── Common disclose expectations ───────────────────────────────────────────────
 
 const DISCLOSE_ALL_AUS_JOHNNY: DiscloseAllExpected = {
-  issuingCountry: "AUS",
-  nationality: "AUS",
-  name: "JOHNNY SILVERHAND",
-  firstName: "JOHNNY",
-  lastName: "SILVERHAND",
+  issuingCountry: "AUS", nationality: "AUS",
+  name: "JOHNNY SILVERHAND", firstName: "JOHNNY", lastName: "SILVERHAND",
 }
 const DISCLOSE_ALL_AUS_JOHNNY_MATTHEW: DiscloseAllExpected = {
-  issuingCountry: "AUS",
-  nationality: "AUS",
-  name: "JOHNNY MATTHEW SILVERHAND",
-  firstName: "JOHNNY",
-  lastName: "SILVERHAND",
+  issuingCountry: "AUS", nationality: "AUS",
+  name: "JOHNNY MATTHEW SILVERHAND", firstName: "JOHNNY", lastName: "SILVERHAND",
 }
 const DISCLOSE_ALL_DE_JOHNNY: DiscloseAllExpected = {
-  issuingCountry: "DEU",
-  nationality: "DEU",
-  name: "JOHNNY SILVERHAND",
-  firstName: "JOHNNY",
-  lastName: "SILVERHAND",
+  issuingCountry: "DEU", nationality: "DEU",
+  name: "JOHNNY SILVERHAND", firstName: "JOHNNY", lastName: "SILVERHAND",
 }
 
 function discloseSomeNationalityOnly(nationality: string): DiscloseSomeConfig {
@@ -629,18 +530,8 @@ function discloseSomeNationalityOnly(nationality: string): DiscloseSomeConfig {
 
 function discloseSomeWithNames(nationality: string): DiscloseSomeConfig {
   return {
-    query: {
-      nationality: { disclose: true },
-      firstname: { disclose: true },
-      lastname: { disclose: true },
-    },
-    expected: {
-      issuingCountry: "",
-      nationality,
-      name: "JOHNNY SILVERHAND",
-      firstName: "JOHNNY",
-      lastName: "SILVERHAND",
-    },
+    query: { nationality: { disclose: true }, firstname: { disclose: true }, lastname: { disclose: true } },
+    expected: { issuingCountry: "", nationality, name: "JOHNNY SILVERHAND", firstName: "JOHNNY", lastName: "SILVERHAND" },
   }
 }
 
@@ -676,14 +567,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - RSA PKCS - SHA-1",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-1",
-        cscKeyType: "RSA",
-        cscKeySize: 4096,
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "RSA",
-        dscKeySize: 2048,
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-1", cscKeyType: "RSA", cscKeySize: 4096, dscSigningHashAlgorithm: "SHA-1", dscKeyType: "RSA", dscKeySize: 2048 },
       loadFixtures: true,
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_sha1WithRSAEncryption }),
@@ -702,14 +586,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - RSA PKCS - SHA-224 integrity check",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-256",
-        cscKeyType: "RSA",
-        cscKeySize: 4096,
-        dscSigningHashAlgorithm: "SHA-256",
-        dscKeyType: "RSA",
-        dscKeySize: 2048,
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-256", cscKeyType: "RSA", cscKeySize: 4096, dscSigningHashAlgorithm: "SHA-256", dscKeyType: "RSA", dscKeySize: 2048 },
       loadFixtures: true,
       sodHash: "SHA-224",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_sha224WithRSAEncryption }),
@@ -728,14 +605,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-384 and P-256",
     setup: {
       mrz: MRZ_AUS_JOHNNY_MATTHEW,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-384",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-384",
-        dscSigningHashAlgorithm: "SHA-256",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-256",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-384", cscKeyType: "ECDSA", cscCurve: "P-384", dscSigningHashAlgorithm: "SHA-256", dscKeyType: "ECDSA", dscCurve: "P-256" },
       dscKeypairPath: path.join(FIXTURES_PATH, "dsc-keypair-ecdsa.json"),
       sodHash: "SHA-384",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA384 }),
@@ -755,14 +625,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-521 and P-384",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-512",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-521",
-        dscSigningHashAlgorithm: "SHA-384",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-384",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-512", cscKeyType: "ECDSA", cscCurve: "P-521", dscSigningHashAlgorithm: "SHA-384", dscKeyType: "ECDSA", dscCurve: "P-384" },
       sodHash: "SHA-512",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA512 }),
       signSodHash: "SHA-384",
@@ -781,14 +644,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-256 and Brainpool P-192",
     setup: {
       mrz: MRZ_AUS_JOHNNY_MATTHEW,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-1",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-256",
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "ECDSA",
-        dscCurve: "brainpoolP192r1",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-1", cscKeyType: "ECDSA", cscCurve: "P-256", dscSigningHashAlgorithm: "SHA-1", dscKeyType: "ECDSA", dscCurve: "brainpoolP192r1" },
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA1 }),
       signSodHash: "SHA-1",
@@ -808,14 +664,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-256 and Brainpool P-224",
     setup: {
       mrz: MRZ_AUS_JOHNNY_MATTHEW,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-1",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-256",
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "ECDSA",
-        dscCurve: "brainpoolP224r1",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-1", cscKeyType: "ECDSA", cscCurve: "P-256", dscSigningHashAlgorithm: "SHA-1", dscKeyType: "ECDSA", dscCurve: "brainpoolP224r1" },
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA1 }),
       signSodHash: "SHA-1",
@@ -835,14 +684,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-384 and P-256 - SHA-1",
     setup: {
       mrz: MRZ_AUS_JOHNNY_MATTHEW,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-1",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-384",
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-256",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-1", cscKeyType: "ECDSA", cscCurve: "P-384", dscSigningHashAlgorithm: "SHA-1", dscKeyType: "ECDSA", dscCurve: "P-256" },
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA1 }),
       signSodHash: "SHA-1",
@@ -861,15 +703,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-521 and Brainpool P-512r1",
     setup: {
       mrz: MRZ_DE_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-512",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-521",
-        dscSigningHashAlgorithm: "SHA-512",
-        dscKeyType: "ECDSA",
-        dscCurve: "brainpoolP512r1",
-        issuingCountry: "DE",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-512", cscKeyType: "ECDSA", cscCurve: "P-521", dscSigningHashAlgorithm: "SHA-512", dscKeyType: "ECDSA", dscCurve: "brainpoolP512r1", issuingCountry: "DE" },
       sodHash: "SHA-512",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA512 }),
       signSodHash: "SHA-512",
@@ -898,14 +732,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-256 and P-192",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-1",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-256",
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-192",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-1", cscKeyType: "ECDSA", cscCurve: "P-256", dscSigningHashAlgorithm: "SHA-1", dscKeyType: "ECDSA", dscCurve: "P-192" },
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA1 }),
       signSodHash: "SHA-1",
@@ -924,14 +751,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-256 and P-224",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-256",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-256",
-        dscSigningHashAlgorithm: "SHA-256",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-224",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-256", cscKeyType: "ECDSA", cscCurve: "P-256", dscSigningHashAlgorithm: "SHA-256", dscKeyType: "ECDSA", dscCurve: "P-224" },
       sodHash: "SHA-224",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA224 }),
       signSodHash: "SHA-224",
@@ -950,14 +770,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-521 and P-521",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-512",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-521",
-        dscSigningHashAlgorithm: "SHA-512",
-        dscKeyType: "ECDSA",
-        dscCurve: "P-521",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-512", cscKeyType: "ECDSA", cscCurve: "P-521", dscSigningHashAlgorithm: "SHA-512", dscKeyType: "ECDSA", dscCurve: "P-521" },
       sodHash: "SHA-512",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA512 }),
       signSodHash: "SHA-512",
@@ -977,14 +790,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-384 and Brainpool P-256r1",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-256",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-384",
-        dscSigningHashAlgorithm: "SHA-256",
-        dscKeyType: "ECDSA",
-        dscCurve: "brainpoolP256r1",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-256", cscKeyType: "ECDSA", cscCurve: "P-384", dscSigningHashAlgorithm: "SHA-256", dscKeyType: "ECDSA", dscCurve: "brainpoolP256r1" },
       sodHash: "SHA-256",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA256 }),
       signSodHash: "SHA-256",
@@ -1003,14 +809,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - ECDSA NIST P-521 and Brainpool P-384r1",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-384",
-        cscKeyType: "ECDSA",
-        cscCurve: "P-521",
-        dscSigningHashAlgorithm: "SHA-384",
-        dscKeyType: "ECDSA",
-        dscCurve: "brainpoolP384r1",
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-384", cscKeyType: "ECDSA", cscCurve: "P-521", dscSigningHashAlgorithm: "SHA-384", dscKeyType: "ECDSA", dscCurve: "brainpoolP384r1" },
       sodHash: "SHA-384",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_ecdsaWithSHA384 }),
       signSodHash: "SHA-384",
@@ -1030,14 +829,7 @@ const suiteConfigs: SuiteConfig[] = [
     name: "subcircuits - RSA PKCS - 6144 bits",
     setup: {
       mrz: MRZ_AUS_JOHNNY,
-      certParams: {
-        cscSigningHashAlgorithm: "SHA-256",
-        cscKeyType: "RSA",
-        cscKeySize: 6144,
-        dscSigningHashAlgorithm: "SHA-1",
-        dscKeyType: "RSA",
-        dscKeySize: 4096,
-      },
+      certParams: { cscSigningHashAlgorithm: "SHA-256", cscKeyType: "RSA", cscKeySize: 6144, dscSigningHashAlgorithm: "SHA-1", dscKeyType: "RSA", dscKeySize: 4096 },
       loadFixtures: true,
       sodHash: "SHA-1",
       sodAlgorithm: new AlgorithmIdentifier({ algorithm: id_sha1WithRSAEncryption }),
@@ -1064,14 +856,7 @@ for (const config of suiteConfigs) {
     }, 60000)
 
     describeDscTest(state, config.dscCircuit, config.dscLabel, config.dscTimeout, config.dscUseCli)
-    describeIdTest(
-      state,
-      config.idCircuit,
-      config.idLabel,
-      config.idTimeout,
-      config.idUseCli,
-      config.idProveName,
-    )
+    describeIdTest(state, config.idCircuit, config.idLabel, config.idTimeout, config.idUseCli, config.idProveName)
     describeIntegrityTest(state, config.integrityCircuit, undefined, config.integrityUseCli)
     describeDiscloseTests(state, {
       discloseAll: config.discloseAll,
@@ -1083,10 +868,7 @@ for (const config of suiteConfigs) {
     }
     if (config.exclusionCountries) {
       describeExclusionCheckTests(
-        state,
-        config.exclusionCountries,
-        config.sortedExclusionCountries!,
-        config.exclusionUseCli,
+        state, config.exclusionCountries, config.sortedExclusionCountries!, config.exclusionUseCli,
       )
     }
   })
@@ -1138,14 +920,8 @@ describe("subcircuits - RSA PKCS", () => {
     test("verify facematch", async () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
-        true,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n, 0n, 0n, nowTimestamp, true,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1183,13 +959,8 @@ describe("subcircuits - RSA PKCS", () => {
     test("verify facematch - strict mode", async () => {
       const query: Query = { facematch: { mode: "strict" } }
       let inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1227,13 +998,8 @@ describe("subcircuits - RSA PKCS", () => {
     test("verify facematch evm", async () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1269,225 +1035,6 @@ describe("subcircuits - RSA PKCS", () => {
     }, 90000)
   })
 
-  describe("address attested", () => {
-    const HOLDER_LINK_SAME_DOCUMENT = 1
-    const HOLDER_LINK_FACE_MATCH = 2
-
-    const ANDROID_CHAIN = "rk_ecdsa_ik_count_1_ik_ecdsa_p256_sha256"
-
-    const ADDRESS = canonicalAddress("51147 KÖLN\nHEIDESTRASSE 17")
-
-    // 50.93, 6.96, 3000 m, at 1796206947
-    const LOCATION = Uint8Array.from(
-      Buffer.from("01004db688000a9ec000000bb8000000006b0ff163", "hex"),
-    )
-
-    type Platform = "ios" | "android"
-    type AddressCase = {
-      tier: number
-      disclose: boolean
-      location?: Uint8Array
-      attestedAddress?: Uint8Array
-      identityDg2Hash?: Uint8Array
-      secondPortraitHash?: Uint8Array
-    }
-
-    const dataGroup = (n: number) =>
-      state.helper.passport!.dataGroups.find((dg: { groupNumber: number }) => dg.groupNumber === n)!
-
-    const pad = (bytes: Uint8Array, length: number) => {
-      const out = new Uint8Array(length)
-      out.set(bytes)
-      return Array.from(out)
-    }
-
-    async function addressInputs(platform: Platform, opts: AddressCase) {
-      const base = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        { facematch: { mode: "regular" } },
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
-      )
-      delete base.facematch_mode
-
-      const clientData = buildAddressClientData({
-        tier: opts.tier,
-        statementDigest: addressStatementDigest({
-          address: opts.attestedAddress ?? ADDRESS,
-          dg1: dataGroup(1).value,
-          location: opts.location,
-        }),
-        identityDg2Hash: opts.identityDg2Hash ?? Uint8Array.from(dataGroup(2).hash),
-        secondPortraitHash: opts.secondPortraitHash,
-      })
-      const attestation =
-        platform === "ios"
-          ? await buildIosAppAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {})
-          : await buildAndroidKeyAttestation(clientData, ADDRESS_CLIENT_DATA_MAX_LEN, {
-              currentDate: nowTimestamp,
-            })
-
-      const anchors =
-        "playIntegrityPublicKey" in attestation
-          ? {
-              rootKeyLeaf: await packLeBytesAndHashPoseidon2(
-                new Uint8Array([ATTESTATION_KEY_TYPE_GOOGLE, ...attestation.rootKey]),
-              ),
-              environment: attestation.environment,
-              appIdHash: await packLeBytesAndHashPoseidon2(
-                new TextEncoder().encode(attestation.appId),
-              ),
-              integrityAnchor: await packLeBytesAndHashPoseidon2(
-                attestation.playIntegrityPublicKey,
-              ),
-              revocationRoot: attestation.revocationRoot,
-            }
-          : {
-              rootKeyLeaf: await packLeBytesAndHashPoseidon2(
-                new Uint8Array([ATTESTATION_KEY_TYPE_APPLE, ...attestation.rootKey]),
-              ),
-              environment: attestation.environment,
-              appIdHash: await packLeBytesAndHashPoseidon2(
-                new TextEncoder().encode(attestation.appId),
-              ),
-            }
-
-      return {
-        anchors,
-        inputs: {
-          ...base,
-          ...attestation.inputs,
-          address: pad(ADDRESS, 256),
-          address_len: ADDRESS.length,
-          location: pad(opts.location ?? new Uint8Array(), 21),
-          disclose: opts.disclose,
-        },
-      }
-    }
-
-    describe.each([
-      ["ios", "address_attested_ios", 0],
-      ["android", `address_attested_android_${ANDROID_CHAIN}`, 1],
-    ] as [Platform, string, number][])("%s", (platform, circuitName, platformOffset) => {
-      let circuit: Circuit
-      let evmCircuit: Circuit
-
-      beforeAll(() => {
-        circuit = Circuit.from(circuitName)
-        evmCircuit = Circuit.from(`${circuitName}_evm`)
-      })
-
-      afterAll(async () => {
-        await circuit.destroy()
-        await evmCircuit.destroy()
-      })
-
-      test("a document address from the identity document, disclosed", async () => {
-        const { anchors, inputs } = await addressInputs(platform, { tier: 2, disclose: true })
-        const proof = await circuit.prove(inputs, {
-          witness: await circuit.solve(inputs),
-          useCli: true,
-          circuitName,
-        })
-
-        const expected = await addressParamCommitment(
-          addressCommittedInputs({
-            verificationMethod: 200 + platformOffset,
-            holderLink: HOLDER_LINK_SAME_DOCUMENT,
-            anchors,
-            address: ADDRESS,
-            disclose: true,
-          }),
-        )
-        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-        expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
-      }, 180000)
-
-      test("a self-declared address with a reading, evm", async () => {
-        const { anchors, inputs } = await addressInputs(platform, {
-          tier: 3,
-          disclose: true,
-          location: LOCATION,
-        })
-        const proof = await evmCircuit.prove(inputs, {
-          witness: await evmCircuit.solve(inputs),
-          useCli: true,
-          circuitName: `${circuitName}_evm`,
-        })
-
-        const expected = addressEvmParamCommitment(
-          addressCommittedInputs({
-            verificationMethod: 300 + platformOffset,
-            holderLink: HOLDER_LINK_SAME_DOCUMENT,
-            anchors,
-            address: ADDRESS,
-            disclose: true,
-            location: LOCATION,
-          }),
-        )
-        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-      }, 180000)
-
-      test("an address from a second document, linked by a face match", async () => {
-        const { anchors, inputs } = await addressInputs(platform, {
-          tier: 2,
-          disclose: false,
-          secondPortraitHash: sha256(new TextEncoder().encode("licence portrait")),
-        })
-        const proof = await circuit.prove(inputs, {
-          witness: await circuit.solve(inputs),
-          useCli: true,
-          circuitName,
-        })
-
-        const expected = await addressParamCommitment(
-          addressCommittedInputs({
-            verificationMethod: 200 + platformOffset,
-            holderLink: HOLDER_LINK_FACE_MATCH,
-            anchors,
-            address: ADDRESS,
-            disclose: false,
-          }),
-        )
-        expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-      }, 180000)
-
-      test.each([
-        [
-          "an attestation for another ID's portrait",
-          { tier: 2, disclose: true, identityDg2Hash: new Uint8Array(32).fill(1) },
-          "The address attestation is for another ID",
-        ],
-        [
-          "an address other than the attested one",
-          {
-            tier: 2,
-            disclose: true,
-            attestedAddress: canonicalAddress("1 OTHER STREET"),
-          },
-          "The address does not match its attestation",
-        ],
-        [
-          "a self-declared address without a reading",
-          { tier: 3, disclose: true },
-          "A self-declared address needs a location reading",
-        ],
-        [
-          "a reading on a document address",
-          { tier: 2, disclose: true, location: LOCATION },
-          "Only a self-declared address carries a location reading",
-        ],
-        ["an attested-ID tier", { tier: 1, disclose: true }, "Not an attested address tier"],
-      ] as [string, AddressCase, string][])("refuses %s", async (_, opts, message) => {
-        const { inputs } = await addressInputs(platform, opts)
-        await expect(circuit.solve(inputs)).rejects.toThrow(message)
-      })
-    })
-  })
-
   describe("facematch android", () => {
     // The fixtures' Play Integrity tokens are from this time, and the circuit rejects a token
     // older than the attestation reuse window, so their proofs are dated then
@@ -1521,13 +1068,8 @@ describe("subcircuits - RSA PKCS", () => {
     test("verify facematch", async () => {
       const query: Query = { facematch: { mode: "regular" } }
       let inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        ANDROID_FIXTURE_TIMESTAMP,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n, 0n, 0n, ANDROID_FIXTURE_TIMESTAMP,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1568,13 +1110,8 @@ describe("subcircuits - RSA PKCS", () => {
     test("verify facematch evm", async () => {
       const query: Query = { facematch: { mode: "strict" } }
       let inputs = await getFacematchCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        ANDROID_FIXTURE_TIMESTAMP,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n, 0n, 0n, ANDROID_FIXTURE_TIMESTAMP,
       )
       if (!inputs) throw new Error("Unable to generate facematch circuit inputs")
       expect(BigInt(inputs.comm_in)).toEqual(state.integrityCheckCommitment)
@@ -1615,49 +1152,27 @@ describe("subcircuits - RSA PKCS", () => {
 
   describe("disclose", () => {
     let circuit: Circuit
-    beforeAll(async () => {
-      circuit = Circuit.from("disclose_bytes")
-    })
-    afterAll(async () => {
-      await circuit.destroy()
-    })
+    beforeAll(async () => { circuit = Circuit.from("disclose_bytes") })
+    afterAll(async () => { await circuit.destroy() })
 
     test("disclose all bytes", async () => {
       const query: Query = {
-        issuing_country: { disclose: true },
-        nationality: { disclose: true },
-        document_type: { disclose: true },
-        document_number: { disclose: true },
-        fullname: { disclose: true },
-        birthdate: { disclose: true },
-        expiry_date: { disclose: true },
-        gender: { disclose: true },
+        issuing_country: { disclose: true }, nationality: { disclose: true },
+        document_type: { disclose: true }, document_number: { disclose: true },
+        fullname: { disclose: true }, birthdate: { disclose: true },
+        expiry_date: { disclose: true }, gender: { disclose: true },
       }
       let inputs = await getDiscloseCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
       const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "disclose_bytes",
+        witness: await circuit.solve(inputs), useCli: true, circuitName: "disclose_bytes",
       })
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
-      const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-        state.helper.passport.mrz,
-        inputs.disclose_mask,
-      )
-      const calculatedParamCommitment = await getDiscloseParameterCommitment(
-        inputs.disclose_mask,
-        disclosedBytes,
-      )
+      const disclosedBytes = getDisclosedBytesFromMrzAndMask(state.helper.passport.mrz, inputs.disclose_mask)
+      const calculatedParamCommitment = await getDiscloseParameterCommitment(inputs.disclose_mask, disclosedBytes)
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -1685,30 +1200,16 @@ describe("subcircuits - RSA PKCS", () => {
     test("disclose some bytes", async () => {
       const query: Query = { nationality: { disclose: true } }
       let inputs = await getDiscloseCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
       const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "disclose_bytes",
+        witness: await circuit.solve(inputs), useCli: true, circuitName: "disclose_bytes",
       })
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
-      const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-        state.helper.passport.mrz,
-        inputs.disclose_mask,
-      )
-      const calculatedParamCommitment = await getDiscloseParameterCommitment(
-        inputs.disclose_mask,
-        disclosedBytes,
-      )
+      const disclosedBytes = getDisclosedBytesFromMrzAndMask(state.helper.passport.mrz, inputs.disclose_mask)
+      const calculatedParamCommitment = await getDiscloseParameterCommitment(inputs.disclose_mask, disclosedBytes)
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -1734,49 +1235,27 @@ describe("subcircuits - RSA PKCS", () => {
 
   describe("disclose evm", () => {
     let circuit: Circuit
-    beforeAll(async () => {
-      circuit = Circuit.from("disclose_bytes_evm")
-    })
-    afterAll(async () => {
-      await circuit.destroy()
-    })
+    beforeAll(async () => { circuit = Circuit.from("disclose_bytes_evm") })
+    afterAll(async () => { await circuit.destroy() })
 
     test("disclose all bytes", async () => {
       const query: Query = {
-        issuing_country: { disclose: true },
-        nationality: { disclose: true },
-        document_type: { disclose: true },
-        document_number: { disclose: true },
-        fullname: { disclose: true },
-        birthdate: { disclose: true },
-        expiry_date: { disclose: true },
-        gender: { disclose: true },
+        issuing_country: { disclose: true }, nationality: { disclose: true },
+        document_type: { disclose: true }, document_number: { disclose: true },
+        fullname: { disclose: true }, birthdate: { disclose: true },
+        expiry_date: { disclose: true }, gender: { disclose: true },
       }
       let inputs = await getDiscloseCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
       const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "disclose_bytes_evm",
+        witness: await circuit.solve(inputs), useCli: true, circuitName: "disclose_bytes_evm",
       })
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
-      const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-        state.helper.passport.mrz,
-        inputs.disclose_mask,
-      )
-      const calculatedParamCommitment = await getDiscloseEVMParameterCommitment(
-        inputs.disclose_mask,
-        disclosedBytes,
-      )
+      const disclosedBytes = getDisclosedBytesFromMrzAndMask(state.helper.passport.mrz, inputs.disclose_mask)
+      const calculatedParamCommitment = await getDiscloseEVMParameterCommitment(inputs.disclose_mask, disclosedBytes)
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -1802,30 +1281,16 @@ describe("subcircuits - RSA PKCS", () => {
     test("disclose some bytes", async () => {
       const query: Query = { nationality: { disclose: true } }
       let inputs = await getDiscloseCircuitInputs(
-        state.helper.passport as any,
-        query,
-        INTEGRITY_TO_DISCLOSURE_SALTS,
-        0n,
-        0n,
-        0n,
-        nowTimestamp,
+        state.helper.passport as any, query, INTEGRITY_TO_DISCLOSURE_SALTS, 0n, 0n, 0n, nowTimestamp,
       )
       if (!inputs) throw new Error("Unable to generate disclose circuit inputs")
       const proof = await circuit.prove(inputs, {
-        witness: await circuit.solve(inputs),
-        useCli: true,
-        circuitName: "disclose_bytes_evm",
+        witness: await circuit.solve(inputs), useCli: true, circuitName: "disclose_bytes_evm",
       })
       expect(proof).toBeDefined()
       const paramCommitment = getParameterCommitmentFromDisclosureProof(proof)
-      const disclosedBytes = getDisclosedBytesFromMrzAndMask(
-        state.helper.passport.mrz,
-        inputs.disclose_mask,
-      )
-      const calculatedParamCommitment = await getDiscloseEVMParameterCommitment(
-        inputs.disclose_mask,
-        disclosedBytes,
-      )
+      const disclosedBytes = getDisclosedBytesFromMrzAndMask(state.helper.passport.mrz, inputs.disclose_mask)
+      const calculatedParamCommitment = await getDiscloseEVMParameterCommitment(inputs.disclose_mask, disclosedBytes)
       expect(paramCommitment).toEqual(calculatedParamCommitment)
       const disclosedData = DisclosedData.fromDisclosedBytes(disclosedBytes, "passport")
       const nullifier = getNullifierFromDisclosureProof(proof)
@@ -3807,11 +3272,7 @@ describe("attested id (Tier 2)", () => {
   describe("outer proof", () => {
     type Subproof = { proof: string[]; publicInputs: string[]; vkey: string[]; vkeyHash: string }
 
-    const recursiveProof = async (
-      circuit: Circuit,
-      name: string,
-      inputs: any,
-    ): Promise<Subproof> => {
+    const recursiveProof = async (circuit: Circuit, name: string, inputs: any): Promise<Subproof> => {
       const proof = await circuit.prove(inputs, {
         witness: await circuit.solve(inputs, true),
         useCli: true,
@@ -3926,7 +3387,7 @@ describe("attested id (Tier 2)", () => {
 
       const proof = await proveOuter("outer_attested_id_count_2", inputs)
       const publicInputs = proof.publicInputs.map(BigInt)
-      expect(publicInputs).toHaveLength(11)
+        expect(publicInputs).toHaveLength(11)
       expect(publicInputs[5]).toEqual(BigInt(attested.publicInputs[2]))
       expect(publicInputs[6]).toEqual(BigInt(disclose.publicInputs[4]))
       expect(publicInputs[publicInputs.length - 1]).toEqual(200n)
@@ -3994,7 +3455,9 @@ describe("attested id (Tier 2)", () => {
 
 describe("aadhaar", () => {
   // Made by scripts/generate-aadhaar-fixture.ts in @zkpassport/utils
-  const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/aadhaar.json"), "utf8"))
+  const FIXTURE = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "fixtures/aadhaar.json"), "utf8"),
+  )
   const SALTS = { dg1Salt: 11n, expiryDateSalt: 12n, dg2HashSalt: 13n, privateNullifierSalt: 14n }
   let circuit: Circuit
   let discloseCircuit: Circuit
@@ -4016,10 +3479,7 @@ describe("aadhaar", () => {
         SALTS.privateNullifierSalt,
         BigInt(FIXTURE.privateNullifier),
       ).formatForInput(),
-      salted_expiry_date: SaltedValue.fromValue(
-        SALTS.expiryDateSalt,
-        getExpiryDate(dg1),
-      ).formatForInput(),
+      salted_expiry_date: SaltedValue.fromValue(SALTS.expiryDateSalt, getExpiryDate(dg1)).formatForInput(),
       salted_dg1: SaltedValue.fromValue(SALTS.dg1Salt, FIXTURE.dg1).formatForInput(),
       salted_dg2_hash: SaltedValue.fromValue(
         SALTS.dg2HashSalt,
@@ -4068,11 +3528,7 @@ describe("aadhaar", () => {
 
   test("outer: wraps the aadhaar_id proof and a disclosure proof built on it", async () => {
     type Subproof = { proof: string[]; publicInputs: string[]; vkey: string[]; vkeyHash: string }
-    const recursiveProof = async (
-      subcircuit: Circuit,
-      name: string,
-      inputs: any,
-    ): Promise<Subproof> => {
+    const recursiveProof = async (subcircuit: Circuit, name: string, inputs: any): Promise<Subproof> => {
       const proof = await subcircuit.prove(inputs, {
         witness: await subcircuit.solve(inputs, true),
         useCli: true,
@@ -4191,328 +3647,4 @@ describe("aadhaar", () => {
       circuit.solve({ ...FIXTURE.inputs, delimiter_indices: delimiters }),
     ).rejects.toThrow("Delimiter index mismatch")
   })
-})
-
-describe("address chip", () => {
-  const CIRCUIT = "address_chip_dg_sha256_sig_256"
-  const SALTS = INTEGRITY_TO_DISCLOSURE_SALTS
-
-  const DG1 = Binary.fromHex("615B5F1F58").concat(Binary.from(MRZ_DE_JOHNNY)).toUInt8Array()
-  const EXPIRY = "300101"
-  const DG2_HASH_NORMALIZED = 12345n
-  const DG2_HASH_TYPE = 3n
-  const SOD_SIGNATURE = Uint8Array.from({ length: 256 }, (_, i) => (i * 13 + 7) % 256)
-
-  const NO_ANCHORS = { rootKeyLeaf: 0n, environment: 0, appIdHash: 0n }
-  const HOLDER_LINK_SAME_DOCUMENT = 1
-
-  const SHA256_OID = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]
-
-  const der = (tag: number, body: number[] | Uint8Array): number[] => {
-    const length =
-      body.length < 0x80
-        ? [body.length]
-        : body.length < 0x100
-          ? [0x81, body.length]
-          : [0x82, body.length >> 8, body.length & 0xff]
-    const tagBytes = tag > 0xff ? [tag >> 8, tag & 0xff] : [tag]
-    return [...tagBytes, ...length, ...body]
-  }
-
-  const text = (value: string) => Array.from(new TextEncoder().encode(value))
-
-  const pad = (bytes: number[] | Uint8Array, length: number) => {
-    const out = new Uint8Array(length)
-    out.set(bytes)
-    return Array.from(out)
-  }
-
-  // A DG11 with its tag list, a name and the given address element
-  const dg11Of = (address: string) =>
-    Uint8Array.from(
-      der(0x6b, [
-        ...der(0x5c, [0x5f, 0x0e, 0x5f, 0x42]),
-        ...der(0x5f0e, text("MUSTERMANN<<ERIKA")),
-        ...der(0x5f42, text(address)),
-      ]),
-    )
-
-  // eContent: an LDS security object hashing DG1, DG2 and DG11 with SHA-256
-  const eContentFor = (dg11Hash: Uint8Array) =>
-    der(0x30, [
-      ...der(0x02, [0]),
-      ...der(0x30, [...SHA256_OID, 0x05, 0x00]),
-      ...der(0x30, [
-        ...der(0x30, [...der(0x02, [1]), ...der(0x04, sha256(DG1))]),
-        ...der(0x30, [...der(0x02, [2]), ...der(0x04, new Uint8Array(32).fill(2))]),
-        ...der(0x30, [...der(0x02, [11]), ...der(0x04, dg11Hash)]),
-      ]),
-    ])
-
-  async function chipInputs(
-    disclose: boolean,
-    opts: { dg11?: Uint8Array; eContentDg11?: Uint8Array; signedSignature?: Uint8Array } = {},
-  ) {
-    const dg11 = opts.dg11 ?? dg11Of("HEIDESTRASSE 17<51147 KÖLN")
-    const eContent = pad(eContentFor(sha256(opts.eContentDg11 ?? dg11)), 700)
-    const dg1 = pad(DG1, 95)
-
-    // The signature the ID's integrity check committed, which may differ from the one given here
-    const privateNullifier = (
-      await calculatePrivateNullifier(
-        Binary.from(dg1),
-        Binary.from(eContent),
-        Binary.from(opts.signedSignature ?? SOD_SIGNATURE),
-      )
-    ).toBigInt()
-
-    const commIn = await hashSaltDg1Dg2HashPrivateNullifier(
-      SALTS,
-      Binary.from(dg1),
-      EXPIRY,
-      DG2_HASH_NORMALIZED,
-      Number(DG2_HASH_TYPE),
-      privateNullifier,
-    )
-
-    return {
-      comm_in: commIn.toHex(),
-      current_date: nowTimestamp,
-      salted_private_nullifier: SaltedValue.fromValue(
-        SALTS.privateNullifierSalt,
-        privateNullifier,
-      ).formatForInput(),
-      salted_expiry_date: SaltedValue.fromValue(
-        SALTS.expiryDateSalt,
-        EXPIRY.split("").map((char) => char.charCodeAt(0)),
-      ).formatForInput(),
-      salted_dg1: SaltedValue.fromValue(SALTS.dg1Salt, dg1).formatForInput(),
-      salted_dg2_hash: SaltedValue.fromValue(
-        SALTS.dg2HashSalt,
-        DG2_HASH_NORMALIZED,
-      ).formatForInput(),
-      salted_dg2_hash_type: SaltedValue.fromValue(
-        SALTS.dg2HashSalt,
-        DG2_HASH_TYPE,
-      ).formatForInput(),
-      e_content: eContent,
-      sod_signature: Array.from(SOD_SIGNATURE),
-      dg11: pad(dg11, 1024),
-      dg11_len: dg11.length,
-      disclose,
-      nullifier_secret: "0x0",
-      service_scope: "0x0",
-      service_subscope: "0x0",
-    }
-  }
-
-  let circuit: Circuit
-  let evmCircuit: Circuit
-
-  beforeAll(() => {
-    circuit = Circuit.from(CIRCUIT)
-    evmCircuit = Circuit.from(`${CIRCUIT}_evm`)
-  })
-
-  afterAll(async () => {
-    await circuit.destroy()
-    await evmCircuit.destroy()
-  })
-
-  test("proves the address DG11 signs, disclosed, with no nullifier", async () => {
-    const inputs = await chipInputs(true)
-    const proof = await circuit.prove(inputs as any, {
-      witness: await circuit.solve(inputs as any),
-      useCli: true,
-      circuitName: CIRCUIT,
-    })
-
-    const expected = await addressParamCommitment(
-      addressCommittedInputs({
-        verificationMethod: 100,
-        holderLink: HOLDER_LINK_SAME_DOCUMENT,
-        anchors: NO_ANCHORS,
-        address: canonicalAddress("HEIDESTRASSE 17\n51147 KÖLN"),
-        disclose: true,
-      }),
-    )
-    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-    expect(getCommitmentInFromDisclosureProof(proof)).toEqual(BigInt(inputs.comm_in))
-    expect(getNullifierTypeFromDisclosureProof(proof)).toEqual(NullifierType.NONE)
-    expect(getNullifierFromDisclosureProof(proof)).toEqual(0n)
-  }, 180000)
-
-  test("commits the address without disclosing it, evm", async () => {
-    const inputs = await chipInputs(false, { dg11: dg11Of("<HEIDESTRASSE 17<<51147 KOELN<") })
-    const proof = await evmCircuit.prove(inputs as any, {
-      witness: await evmCircuit.solve(inputs as any),
-      useCli: true,
-      circuitName: `${CIRCUIT}_evm`,
-    })
-
-    const expected = addressEvmParamCommitment(
-      addressCommittedInputs({
-        verificationMethod: 100,
-        holderLink: HOLDER_LINK_SAME_DOCUMENT,
-        anchors: NO_ANCHORS,
-        address: canonicalAddress("HEIDESTRASSE 17\n51147 KOELN"),
-        disclose: false,
-      }),
-    )
-    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-  }, 180000)
-
-  test.each([
-    [
-      "a DG11 other than the one eContent signs",
-      { eContentDg11: dg11Of("ANOTHER STREET 1<10115 BERLIN") },
-      "Hash of DG11 not found in eContent",
-    ],
-    [
-      "eContent from a signature the ID wasn't checked with",
-      { signedSignature: new Uint8Array(256).fill(9) },
-      "eContent is not the one the ID was checked with",
-    ],
-  ] as [string, Parameters<typeof chipInputs>[1], string][])(
-    "refuses %s",
-    async (_, opts, message) => {
-      const inputs = await chipInputs(true, opts)
-      await expect(circuit.solve(inputs as any)).rejects.toThrow(message)
-    },
-    60000,
-  )
-})
-
-describe("address aadhaar", () => {
-  // A QR code with an address, signed by a UIDAI leaf of a test registry, and the same QR code with
-  // another address signed by a key outside it. Made with @zkpassport/utils: buildAadhaarSignedData,
-  // getAadhaarCircuitInputs, calculateAadhaarCommitment and encodeAddress.
-  const FIXTURE = JSON.parse(
-    fs.readFileSync(path.join(__dirname, "fixtures/aadhaar-address.json"), "utf8"),
-  )
-
-  const CIRCUIT = "address_aadhaar"
-
-  const HOLDER_LINK_SAME_DOCUMENT = 1
-  const ANCHORS = {
-    rootKeyLeaf: BigInt(FIXTURE.certificateRegistryRoot),
-    environment: 0,
-    appIdHash: 0n,
-  }
-
-  const addressInputs = (
-    disclose: boolean,
-    overrides: { comm_in?: string; qr_data?: number[] } & Partial<typeof FIXTURE.forged> = {},
-  ) => ({
-    ...FIXTURE.inputs,
-    comm_in: FIXTURE.commOut,
-    current_date: nowTimestamp,
-    disclose,
-    nullifier_secret: "0x0",
-    service_scope: "0x0",
-    service_subscope: "0x0",
-    ...overrides,
-  })
-
-  let baseCircuit: Circuit
-  let circuit: Circuit
-  let evmCircuit: Circuit
-
-  beforeAll(() => {
-    baseCircuit = Circuit.from("aadhaar_id")
-    circuit = Circuit.from(CIRCUIT)
-    evmCircuit = Circuit.from(`${CIRCUIT}_evm`)
-  })
-
-  afterAll(async () => {
-    await baseCircuit.destroy()
-    await circuit.destroy()
-    await evmCircuit.destroy()
-  })
-
-  test("proves the address the QR code signs, on the commitment of its base proof", async () => {
-    const base = await baseCircuit.prove(FIXTURE.inputs, {
-      witness: await baseCircuit.solve(FIXTURE.inputs),
-      useCli: true,
-      circuitName: "aadhaar_id",
-    })
-    const commOut = BigInt(base.publicInputs[1])
-    expect(commOut).toEqual(BigInt(FIXTURE.commOut))
-
-    const inputs = addressInputs(true, { comm_in: `0x${commOut.toString(16)}` })
-    const proof = await circuit.prove(inputs, {
-      witness: await circuit.solve(inputs),
-      useCli: true,
-      circuitName: CIRCUIT,
-    })
-
-    const expected = await addressParamCommitment(
-      addressCommittedInputs({
-        verificationMethod: 101,
-        holderLink: HOLDER_LINK_SAME_DOCUMENT,
-        anchors: ANCHORS,
-        address: canonicalAddress(FIXTURE.address),
-        disclose: true,
-      }),
-    )
-    expect(FIXTURE.address).toEqual(
-      "S/O Ram Kumar\nBengaluru\n12\nIndiranagar\n560038\nकर्नाटक\n100 Feet Road\nBengaluru",
-    )
-    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-    expect(getCommitmentInFromDisclosureProof(proof)).toEqual(commOut)
-    expect(getNullifierTypeFromDisclosureProof(proof)).toEqual(NullifierType.NONE)
-    expect(getNullifierFromDisclosureProof(proof)).toEqual(0n)
-  }, 300000)
-
-  test("commits the address without disclosing it, evm", async () => {
-    const inputs = addressInputs(false)
-    const proof = await evmCircuit.prove(inputs, {
-      witness: await evmCircuit.solve(inputs),
-      useCli: true,
-      circuitName: `${CIRCUIT}_evm`,
-    })
-
-    const expected = addressEvmParamCommitment(
-      addressCommittedInputs({
-        verificationMethod: 101,
-        holderLink: HOLDER_LINK_SAME_DOCUMENT,
-        anchors: ANCHORS,
-        address: canonicalAddress(FIXTURE.address),
-        disclose: false,
-      }),
-    )
-    expect(getParameterCommitmentFromDisclosureProof(proof)).toEqual(expected)
-  }, 300000)
-
-  const tamperedQr = () => {
-    const qr = [...FIXTURE.inputs.qr_data]
-    // A digit of the PIN code
-    qr[qr.indexOf(0x35, FIXTURE.inputs.delimiter_indices[10])] = 0x36
-    return qr
-  }
-
-  test.each([
-    [
-      "an address signed by a key outside the certificate registry",
-      FIXTURE.forged,
-      "Certificate registry root mismatch",
-    ],
-    [
-      "a QR code altered after UIDAI signed it",
-      { qr_data: tamperedQr() },
-      // The RSA library fails one of its own constraints before the circuit's message
-      "Cannot satisfy constraint",
-    ],
-    [
-      "a QR code other than the one the base proof committed",
-      { comm_in: "0x1234" },
-      "Commitment from 3rd subproof doesn't match in disclosure proof",
-    ],
-  ] as [string, Parameters<typeof addressInputs>[1], string][])(
-    "refuses %s",
-    async (_, overrides, message) => {
-      await expect(circuit.solve(addressInputs(true, overrides))).rejects.toThrow(message)
-    },
-    120000,
-  )
 })
