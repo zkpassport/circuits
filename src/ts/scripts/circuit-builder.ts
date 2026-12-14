@@ -624,7 +624,7 @@ use facematch::{
 use facematch::constants::{
     APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, ${address ? "" : "CLIENT_DATA_MAX_LEN,"} CREDENTIAL_TBS_MAX_LEN,${attested ? " FACEMATCH_MODE_STRICT," : ""}
 };
-${address ? `use proof_of_address::{AddressCore, attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_ANDROID}, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
+${address ? `use proof_of_address::{AddressCore, attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, is_address_attestation_fresh, PLATFORM_ANDROID}, attested_anchors, ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs};` : `use facematch::param_commit::${attested ? (evm ? "calculate_attested_id_param_commitment_sha2" : "calculate_attested_id_param_commitment") : "{calculate_param_commitment, calculate_param_commitment_sha2}"};`}
 use sig_check_ecdsa::{verify_nist_p256_blackbox as verify_nist_p256, verify_nist_p384};
 use sig_check_rsa::verify_signature;
 use utils::{poseidon2_hash_packed, split_array, ${attested ? "constants::{VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID, SHA256_IDENTIFIER}, types::{DG1Data, SaltedValue}" : "types::{DG1Data, SaltedValue, MRZExpiryDate}"}, unsafe_get_asn1_element_length};
@@ -915,6 +915,15 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         "Integrity token is too old for the current date",
     );
 `
+    }${
+      address
+        ? `    // The integrity token is issued with the attestation, so it dates the address attestation
+    assert(
+        is_address_attestation_fresh(integrity_token_response.timestamp, current_date),
+        "The address attestation is too old",
+    );
+`
+        : ""
     }
     // Verify the signature over the integrity token
     let (play_integrity_public_key_x, play_integrity_public_key_y) = split_array(play_integrity_public_key);

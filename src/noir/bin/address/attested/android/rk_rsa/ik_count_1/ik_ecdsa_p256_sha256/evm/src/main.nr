@@ -25,7 +25,10 @@ use facematch::{
 use facematch::constants::{APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_GOOGLE, CREDENTIAL_TBS_MAX_LEN};
 use proof_of_address::{
     AddressCore,
-    attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_ANDROID},
+    attested::{
+        ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, is_address_attestation_fresh,
+        PLATFORM_ANDROID,
+    },
     attested_anchors,
     calculate_param_commitment_sha2,
     committed_inputs,
@@ -196,6 +199,11 @@ fn main(
     assert(
         is_integrity_token_fresh(integrity_token_response.timestamp, current_date),
         "Integrity token is too old for the current date",
+    );
+    // The integrity token is issued with the attestation, so it dates the address attestation
+    assert(
+        is_address_attestation_fresh(integrity_token_response.timestamp, current_date),
+        "The address attestation is too old",
     );
 
     // Verify the signature over the integrity token
