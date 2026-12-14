@@ -53,7 +53,6 @@ fn main(
     private_nullifier_salt: Field,
     // @committed
     disclose: bool,
-    nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
 ) -> pub (Field, Field, Field, Field) {
@@ -126,7 +125,7 @@ fn main(
         SaltedValue::from_hash(salted_private_nullifier.get_hash()),
         service_scope,
         service_subscope,
-        nullifier_secret,
+        0,
         zero_oprf_proof,
     );
 
