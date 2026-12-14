@@ -457,7 +457,6 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     dg11_len: u32,
     // @committed
     disclose: bool,
-    nullifier_secret: Field,
     service_scope: pub Field,
     service_subscope: pub Field,
 ) -> pub (Field, Field, Field, Field) {
@@ -498,7 +497,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         hidden_private_nullifier,
         service_scope,
         service_subscope,
-        nullifier_secret,
+        0,
         zero_oprf_proof,
     );
 
