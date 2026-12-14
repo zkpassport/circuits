@@ -1,5 +1,5 @@
 use crate::{CANONICAL_ADDRESS_MAX_LEN, CANONICAL_ADDRESS_VERSION};
-use utils::{check_zero_padding, der, find_subarray_index, types::EContentData};
+use utils::{der, find_subarray_index, types::EContentData};
 
 /// The largest DG11 an address proof reads
 pub global DG11_MAX_LEN: u32 = 1024;
@@ -29,12 +29,10 @@ pub fn check_dg11_in_e_content_sha1(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     e_content: EContentData,
-    e_content_size: u32,
 ) {
     check_hash_in_e_content(
         sha1::sha1::sha1_var(BoundedVec::from_parts(dg11, dg11_len)),
         e_content,
-        e_content_size,
     );
 }
 
@@ -42,38 +40,26 @@ pub fn check_dg11_in_e_content_sha224(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     e_content: EContentData,
-    e_content_size: u32,
 ) {
-    check_hash_in_e_content(
-        sha256::sha224_var(dg11, dg11_len),
-        e_content,
-        e_content_size,
-    );
+    check_hash_in_e_content(sha256::sha224_var(dg11, dg11_len), e_content);
 }
 
 pub fn check_dg11_in_e_content_sha256(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     e_content: EContentData,
-    e_content_size: u32,
 ) {
-    check_hash_in_e_content(
-        sha256::sha256_var(dg11, dg11_len),
-        e_content,
-        e_content_size,
-    );
+    check_hash_in_e_content(sha256::sha256_var(dg11, dg11_len), e_content);
 }
 
 pub fn check_dg11_in_e_content_sha384(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     e_content: EContentData,
-    e_content_size: u32,
 ) {
     check_hash_in_e_content(
         sha512::sha384::sha384_var(BoundedVec::from_parts(dg11, dg11_len)),
         e_content,
-        e_content_size,
     );
 }
 
@@ -81,23 +67,20 @@ pub fn check_dg11_in_e_content_sha512(
     dg11: [u8; DG11_MAX_LEN],
     dg11_len: u32,
     e_content: EContentData,
-    e_content_size: u32,
 ) {
     check_hash_in_e_content(
         sha512::sha512::sha512_var(BoundedVec::from_parts(dg11, dg11_len)),
         e_content,
-        e_content_size,
     );
 }
 
-fn check_hash_in_e_content<let HASH_SIZE: u32>(
-    hash: [u8; HASH_SIZE],
-    e_content: EContentData,
-    e_content_size: u32,
-) {
-    check_zero_padding(e_content, e_content_size);
-    let offset = find_subarray_index(hash, e_content);
-    assert(offset + HASH_SIZE <= e_content_size, "Hash of DG11 not found in eContent");
+fn check_hash_in_e_content<let HASH_SIZE: u32>(hash: [u8; HASH_SIZE], e_content: EContentData) {
+    // The private nullifier commits to all of eContent's array, so DG11's hash anywhere in it is
+    // among the hashes the issuer signed
+    assert(
+        find_subarray_index(hash, e_content) < e_content.len(),
+        "Hash of DG11 not found in eContent",
+    );
 }
 
 /// The canonical address DG11 carries: the lines of its address element (tag 5F42), split at "<",
@@ -207,7 +190,8 @@ fn lines_to_canonical_address(
 
 mod tests {
     use crate::CANONICAL_ADDRESS_MAX_LEN;
-    use super::{dg11_address, DG11_MAX_LEN};
+    use super::{check_dg11_in_e_content_sha256, dg11_address, DG11_MAX_LEN};
+    use utils::types::EContentData;
 
     // A DG11 template holding its tag list, a name and the given address element value
     fn dg11<let N: u32>(address: str<N>) -> ([u8; DG11_MAX_LEN], u32) {
@@ -305,6 +289,13 @@ mod tests {
         // One separator becomes one line feed, so the text is as long as the element
         assert_eq(address_len, 1 + value.as_bytes().len());
         assert_eq(address[1 + 150], 0x0a);
+    }
+
+    #[test(should_fail_with = "Hash of DG11 not found in eContent")]
+    fn test_refuses_a_dg11_whose_hash_e_content_lacks() {
+        let (bytes, len) = dg11("HEIDESTRASSE 17<51147 KOELN");
+        let e_content: EContentData = std::mem::zeroed();
+        check_dg11_in_e_content_sha256(bytes, len, e_content);
     }
 
     #[test(should_fail_with = "DG11 has no address")]

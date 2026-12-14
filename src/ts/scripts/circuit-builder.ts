@@ -470,9 +470,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         "eContent is not the one the ID was checked with",
     );
 
-    // Safety: the length only bounds the search for DG11's hash, and the bytes past it must be zero
-    let e_content_size = unsafe { utils::unsafe_get_asn1_element_length(e_content) };
-    check_dg11_in_e_content_${dg_hash_algorithm}(dg11, dg11_len, e_content, e_content_size);
+    check_dg11_in_e_content_${dg_hash_algorithm}(dg11, dg11_len, e_content);
 
     let (address, address_len) = dg11_address(dg11, dg11_len);
     check_canonical_address(address, address_len);
