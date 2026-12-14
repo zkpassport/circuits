@@ -46,7 +46,8 @@ pub global ADDRESS_DISCLOSE: u8 = 2;
 pub global ADDRESS_LOCATION: u8 = 3;
 
 /// How the address is tied to the ID's holder, a one-byte value: the ID itself supplied the
-/// address, or a second document did and a face match linked it to the ID
+/// address, or a second document did and a face match linked it to the ID. A self-declared address
+/// has the first, as the ID's holder declared it
 pub global HOLDER_LINK_SAME_DOCUMENT: u8 = 1;
 pub global HOLDER_LINK_FACE_MATCH: u8 = 2;
 

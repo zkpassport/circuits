@@ -5,6 +5,11 @@ use utils::der;
 /// the ID's DG2 and the hash of the second document's portrait
 pub global ADDRESS_CLIENT_DATA_MAX_LEN: u32 = 288;
 
+/// How long an address attestation backs a proof: as long as an attested ID's capture does
+pub global ADDRESS_ATTESTATION_MAX_AGE_SECONDS: u64 = 30 * 24 * 60 * 60;
+/// How far ahead of a proof's date an attestation may be, for the device's clock
+pub global ADDRESS_ATTESTATION_MAX_CLOCK_SKEW_SECONDS: u64 = 24 * 60 * 60;
+
 /// The `[2] EXPLICIT` tag that selects `AddressAttestation` in `attestationData`
 global ADDRESS_ATTESTATION_TAG: u8 = der::context_tag(2);
 /// The `[0]` tag of the optional `secondDocument`
@@ -36,7 +41,8 @@ pub struct AddressAttestation {
 ///   tier             VerificationTier, -- deviceAttested(2) | selfDeclared(3)
 ///   addressDigest    OCTET STRING (SIZE(32)),
 ///   identityDg2Hash  DigestInfo,
-///   secondDocument   [0] SEQUENCE { portraitHash DigestInfo, mode FaceMatchMode } OPTIONAL
+///   secondDocument   [0] SEQUENCE { portraitHash DigestInfo, mode FaceMatchMode } OPTIONAL,
+///                    -- deviceAttested only
 /// }
 /// ```
 pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAttestation {
@@ -94,6 +100,7 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
         );
         assert(mode_offset + 1 == end, "Malformed second document match");
     }
+    assert(!has_second_document | (tier == 2), "A self-declared address has no second document");
 
     AddressAttestation {
         tier,
@@ -104,11 +111,21 @@ pub fn parse_address_client_data<let N: u32>(client_data: [u8; N]) -> AddressAtt
     }
 }
 
+/// Whether an address attested at `attested_at` (seconds) can back a proof dated `current_date`
+pub fn is_address_attestation_fresh(attested_at: u64, current_date: u64) -> bool {
+    (attested_at <= current_date + ADDRESS_ATTESTATION_MAX_CLOCK_SKEW_SECONDS)
+        & (current_date <= attested_at + ADDRESS_ATTESTATION_MAX_AGE_SECONDS)
+}
+
 mod tests {
-    use crate::attested::{ADDRESS_CLIENT_DATA_MAX_LEN, parse_address_client_data};
+    use crate::attested::{
+        ADDRESS_ATTESTATION_MAX_AGE_SECONDS, ADDRESS_ATTESTATION_MAX_CLOCK_SKEW_SECONDS,
+        ADDRESS_CLIENT_DATA_MAX_LEN, is_address_attestation_fresh, parse_address_client_data,
+    };
 
     // From the utils package's encodeAddressClientData: a document address with a SHA-256 identity
-    // DG2 hash, and a self-declared one with a SHA-1 identity hash and a SHA-512 second portrait
+    // DG2 hash, and an address with a SHA-1 identity hash and a SHA-512 second portrait. The second
+    // was encoded as self-declared (tier at byte 24), which a second document now rules out
     global DOCUMENT: [u8; 105] = [
         48, 103, 2, 1, 1, 12, 5, 49, 46, 54, 46, 53, 10, 1, 3, 162, 88, 48, 86, 10, 1, 2, 4, 32,
         100, 169, 143, 121, 220, 178, 197, 61, 140, 105, 174, 235, 210, 102, 26, 177, 14, 203, 38,
@@ -116,7 +133,7 @@ mod tests {
         72, 1, 101, 3, 4, 2, 1, 4, 32, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
         7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
     ];
-    global SELF_DECLARED: [u8; 180] = [
+    global SECOND_DOCUMENT: [u8; 180] = [
         48, 129, 177, 2, 1, 1, 12, 5, 49, 46, 54, 46, 53, 10, 1, 3, 162, 129, 161, 48, 129, 158, 10,
         1, 3, 4, 32, 133, 46, 196, 46, 245, 172, 224, 81, 81, 15, 50, 101, 92, 157, 162, 155, 149,
         235, 87, 240, 102, 74, 92, 168, 237, 21, 152, 168, 229, 19, 58, 186, 48, 31, 48, 7, 6, 5,
@@ -154,13 +171,35 @@ mod tests {
     }
 
     #[test]
-    fn test_self_declared_address_from_a_second_document() {
-        let parsed = parse_address_client_data(padded(SELF_DECLARED));
+    fn test_document_address_from_a_second_document() {
+        let mut data = padded(SECOND_DOCUMENT);
+        data[24] = 2;
+        let parsed = parse_address_client_data(data);
 
-        assert_eq(parsed.tier, 3);
+        assert_eq(parsed.tier, 2);
         assert_eq(parsed.statement_digest[0], 0x85);
         assert_eq(parsed.identity_dg2_hash_len, 20);
         assert(parsed.has_second_document);
+    }
+
+    #[test]
+    fn test_address_attestation_freshness() {
+        let now: u64 = 1_765_000_000;
+
+        assert(is_address_attestation_fresh(now - ADDRESS_ATTESTATION_MAX_AGE_SECONDS, now));
+        assert(!is_address_attestation_fresh(now - ADDRESS_ATTESTATION_MAX_AGE_SECONDS - 1, now));
+        assert(is_address_attestation_fresh(now + ADDRESS_ATTESTATION_MAX_CLOCK_SKEW_SECONDS, now));
+        assert(
+            !is_address_attestation_fresh(
+                now + ADDRESS_ATTESTATION_MAX_CLOCK_SKEW_SECONDS + 1,
+                now,
+            ),
+        );
+    }
+
+    #[test(should_fail_with = "A self-declared address has no second document")]
+    fn test_self_declared_address_from_a_second_document_fails() {
+        let _ = parse_address_client_data(padded(SECOND_DOCUMENT));
     }
 
     #[test(should_fail_with = "Attestation is not for an address")]
@@ -172,7 +211,8 @@ mod tests {
 
     #[test(should_fail_with = "A second document needs a strict face match")]
     fn test_regular_mode_second_document_fails() {
-        let mut data = padded(SELF_DECLARED);
+        let mut data = padded(SECOND_DOCUMENT);
+        data[24] = 2;
         data[179] = 1;
         let _ = parse_address_client_data(data);
     }
