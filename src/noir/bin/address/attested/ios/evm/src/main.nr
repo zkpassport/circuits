@@ -2,6 +2,7 @@ use commitment::nullify;
 use data_check_expiry::check_expiry_from_date;
 use facematch::{
     calculate_attestation_registry_leaf,
+    get_tbs_not_before_timestamp,
     ios::{get_app_id_from_credential_tbs, verify_auth_data_and_client_data, verify_environment},
     verify_credential_certificate,
     verify_intermediate_certificate,
@@ -11,7 +12,10 @@ use facematch::constants::{
 };
 use proof_of_address::{
     AddressCore,
-    attested::{ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, PLATFORM_IOS},
+    attested::{
+        ADDRESS_CLIENT_DATA_MAX_LEN, check_address_attestation, is_address_attestation_fresh,
+        PLATFORM_IOS,
+    },
     attested_anchors,
     calculate_param_commitment_sha2,
     committed_inputs,
@@ -93,6 +97,12 @@ fn main(
     let (tbs_app_id, app_id_length): ([u8; APP_ID_MAX_LEN], u32) =
         get_app_id_from_credential_tbs(credential_tbs);
     assert(tbs_app_id == app_id, "Failed to verify app_id");
+
+    // The app attests each address on a new key, so the credential certificate dates the attestation
+    assert(
+        is_address_attestation_fresh(get_tbs_not_before_timestamp(credential_tbs), current_date),
+        "The address attestation is too old",
+    );
 
     let (verification_method, holder_link) = check_address_attestation(
         client_data,
