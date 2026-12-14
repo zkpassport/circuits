@@ -10,6 +10,8 @@ use facematch::constants::{
     APP_ID_MAX_LEN, ATTESTATION_KEY_TYPE_APPLE, AUTH_DATA_MAX_LEN, CREDENTIAL_TBS_MAX_LEN,
 };
 use proof_of_address::{
+    ADDRESS_METHOD_DOCUMENT_IOS,
+    ADDRESS_METHOD_SELF_DECLARED_IOS,
     address_statement_digest,
     AddressCore,
     attested::{ADDRESS_CLIENT_DATA_MAX_LEN, parse_address_client_data},
@@ -100,7 +102,11 @@ fn main(
 
     let attestation = parse_address_client_data(client_data);
     assert((attestation.tier == 2) | (attestation.tier == 3), "Not an attested address tier");
-    let verification_method = (attestation.tier as u16) * 100;
+    let verification_method = if attestation.tier == 2 {
+        ADDRESS_METHOD_DOCUMENT_IOS
+    } else {
+        ADDRESS_METHOD_SELF_DECLARED_IOS
+    };
 
     // The attestation names the portrait of the ID that proves identity, so it cannot be moved
     // to another ID
