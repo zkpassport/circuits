@@ -4,6 +4,10 @@
 
 pub global CONTEXT_SPECIFIC: u8 = 0x80;
 pub global CONSTRUCTED: u8 = 0x20;
+/// A tag number of all ones in the first tag byte means the number continues in the next byte
+pub global HIGH_TAG_NUMBER: u8 = 0x1f;
+/// A length byte with this bit set counts the length bytes that follow in its low bits
+pub global LONG_FORM: u8 = 0x80;
 
 pub global INTEGER: u8 = 0x02;
 pub global BIT_STRING: u8 = 0x03;
@@ -61,15 +65,24 @@ pub fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u3
 /// and 2-byte long forms, which spans every field encountered in the X.509 certificates
 /// and Android attestation structures parsed here (content lengths up to 65535).
 pub fn read_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
+    let (content_len, consumed) = read_ber_length(data, pos);
+    if (data[pos] & LONG_FORM) != 0 {
+        // DER minimality: long form only for values >= 128, with a non-zero leading octet.
+        assert(content_len >= 128, "Non-minimal DER length encoding");
+        assert(data[pos + 1] != 0, "Non-minimal DER length encoding");
+    }
+    (content_len, consumed)
+}
+
+/// Reads a BER length field like `read_length`, accepting the long form for any value
+pub fn read_ber_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
     let first: u8 = data[pos];
     let mut content_len: u32 = 0;
     let mut consumed: u32 = 1;
-    if (first & 0x80) == 0 {
-        // Short form: the length is the low 7 bits of the single octet.
-        content_len = (first & 0x7F) as u32;
+    if (first & LONG_FORM) == 0 {
+        content_len = first as u32;
     } else {
-        // Long form: the low 7 bits give the number of following length octets.
-        let nlen: u32 = (first & 0x7F) as u32;
+        let nlen: u32 = (first & !LONG_FORM) as u32;
         assert((nlen == 1) | (nlen == 2), "Unsupported DER length form");
         for i in 0..2 {
             if i < nlen {
@@ -77,9 +90,6 @@ pub fn read_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
             }
         }
         consumed = 1 + nlen;
-        // DER minimality: long form only for values >= 128, with a non-zero leading octet.
-        assert(content_len >= 128, "Non-minimal DER length encoding");
-        assert(data[pos + 1] != 0, "Non-minimal DER length encoding");
     }
     (content_len, consumed)
 }

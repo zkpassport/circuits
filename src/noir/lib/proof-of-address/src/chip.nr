@@ -1,5 +1,5 @@
 use crate::{CANONICAL_ADDRESS_MAX_LEN, CANONICAL_ADDRESS_VERSION};
-use utils::{check_zero_padding, find_subarray_index, types::EContentData};
+use utils::{check_zero_padding, der, find_subarray_index, types::EContentData};
 
 /// The largest DG11 an address proof reads
 pub global DG11_MAX_LEN: u32 = 1024;
@@ -142,30 +142,20 @@ pub fn dg11_address(
     lines_to_canonical_address(bytes, address_start, address_end - address_start)
 }
 
-// One BER-TLV: a one- or two-byte tag, then a short length or a long one of one or two bytes
+// One BER-TLV: a one- or two-byte tag, then its length
 fn read_tlv(bytes: [u8; DG11_MAX_LEN + READ_MARGIN], offset: u32) -> Tlv {
     assert(offset < DG11_MAX_LEN, "DG11 element out of range");
     let first = bytes[offset];
-    let two_byte_tag = (first & 0x1f) == 0x1f;
+    let two_byte_tag = (first & der::HIGH_TAG_NUMBER) == der::HIGH_TAG_NUMBER;
     let tag = if two_byte_tag {
-        (first as u32) * 256 + bytes[offset + 1] as u32
+        ((first as u32) << 8) | bytes[offset + 1] as u32
     } else {
         first as u32
     };
 
-    let length_offset = if two_byte_tag { offset + 2 } else { offset + 1 };
-    let length_byte = bytes[length_offset];
-    let mut length = length_byte as u32;
-    let mut value_start = length_offset + 1;
-    if length_byte == 0x81 {
-        length = bytes[length_offset + 1] as u32;
-        value_start = length_offset + 2;
-    } else if length_byte == 0x82 {
-        length = (bytes[length_offset + 1] as u32) * 256 + bytes[length_offset + 2] as u32;
-        value_start = length_offset + 3;
-    } else {
-        assert(length_byte < 0x80, "Unsupported DG11 length");
-    }
+    let length_offset = offset + 1 + two_byte_tag as u32;
+    let (length, consumed) = der::read_ber_length(bytes, length_offset);
+    let value_start = length_offset + consumed;
 
     Tlv { tag, value_start, value_end: value_start + length }
 }
