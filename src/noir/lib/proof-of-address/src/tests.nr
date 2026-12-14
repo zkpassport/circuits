@@ -1,11 +1,13 @@
 // Expected values come from the utils package: formatAddressCommittedInputs, the address
 // commitments and getAddressStatementDigest, for the same inputs
 use crate::{
-    aadhaar_anchors, ADDRESS_COMMITTED_INPUTS_LEN, address_statement_digest, AddressCore,
-    attested_anchors, calculate_param_commitment, calculate_param_commitment_sha2,
-    CANONICAL_ADDRESS_MAX_LEN, check_canonical_address, check_committed_inputs, committed_inputs,
-    HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT, lines_to_canonical_address,
-    unsafe_format_committed_inputs,
+    aadhaar_anchors, ADDRESS_COMMITTED_INPUTS_LEN, ADDRESS_METHOD_AADHAAR, ADDRESS_METHOD_CHIP,
+    ADDRESS_METHOD_DOCUMENT_ANDROID, ADDRESS_METHOD_DOCUMENT_IOS,
+    ADDRESS_METHOD_SELF_DECLARED_ANDROID, ADDRESS_METHOD_SELF_DECLARED_IOS,
+    address_statement_digest, AddressCore, attested_anchors, calculate_param_commitment,
+    calculate_param_commitment_sha2, CANONICAL_ADDRESS_MAX_LEN, check_canonical_address,
+    check_committed_inputs, committed_inputs, HOLDER_LINK_FACE_MATCH, HOLDER_LINK_SAME_DOCUMENT,
+    lines_to_canonical_address, unsafe_format_committed_inputs,
 };
 
 // "51147 KÖLN\nHEIDESTRASSE 17", version byte first
@@ -41,9 +43,19 @@ fn attested_core(verification_method: u16, holder_link: u8) -> AddressCore {
 }
 
 #[test]
+fn test_address_methods_have_their_committed_values() {
+    assert_eq(ADDRESS_METHOD_CHIP, 100);
+    assert_eq(ADDRESS_METHOD_AADHAAR, 101);
+    assert_eq(ADDRESS_METHOD_DOCUMENT_IOS, 200);
+    assert_eq(ADDRESS_METHOD_DOCUMENT_ANDROID, 201);
+    assert_eq(ADDRESS_METHOD_SELF_DECLARED_IOS, 300);
+    assert_eq(ADDRESS_METHOD_SELF_DECLARED_ANDROID, 301);
+}
+
+#[test]
 fn test_core_only_matches_utils() {
     let inputs = committed_inputs(
-        attested_core(200, HOLDER_LINK_SAME_DOCUMENT),
+        attested_core(ADDRESS_METHOD_DOCUMENT_IOS, HOLDER_LINK_SAME_DOCUMENT),
         false,
         address(),
         LOCATION,
@@ -62,7 +74,7 @@ fn test_core_only_matches_utils() {
 #[test]
 fn test_every_sub_record_matches_utils() {
     let inputs = committed_inputs(
-        attested_core(301, HOLDER_LINK_FACE_MATCH),
+        attested_core(ADDRESS_METHOD_SELF_DECLARED_ANDROID, HOLDER_LINK_FACE_MATCH),
         true,
         address(),
         LOCATION,
@@ -87,7 +99,7 @@ fn test_every_sub_record_matches_utils() {
 #[test]
 fn test_aadhaar_anchors_match_utils() {
     let core = AddressCore {
-        verification_method: 101,
+        verification_method: ADDRESS_METHOD_AADHAAR,
         holder_link: HOLDER_LINK_SAME_DOCUMENT,
         anchors: aadhaar_anchors(0xabcdef),
     };
@@ -146,7 +158,7 @@ fn test_address_without_version_fails() {
 
 unconstrained fn honest_inputs() -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
     unsafe_format_committed_inputs(
-        attested_core(301, HOLDER_LINK_FACE_MATCH),
+        attested_core(ADDRESS_METHOD_SELF_DECLARED_ANDROID, HOLDER_LINK_FACE_MATCH),
         true,
         address(),
         LOCATION,
@@ -156,7 +168,7 @@ unconstrained fn honest_inputs() -> [u8; ADDRESS_COMMITTED_INPUTS_LEN] {
 fn check(inputs: [u8; ADDRESS_COMMITTED_INPUTS_LEN]) {
     check_committed_inputs(
         inputs,
-        attested_core(301, HOLDER_LINK_FACE_MATCH),
+        attested_core(ADDRESS_METHOD_SELF_DECLARED_ANDROID, HOLDER_LINK_FACE_MATCH),
         true,
         address(),
         LOCATION,

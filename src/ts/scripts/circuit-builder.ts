@@ -445,7 +445,7 @@ use commitment::nullify;
 use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
-    AddressCore, check_canonical_address,
+    ADDRESS_METHOD_CHIP, AddressCore, check_canonical_address,
     chip::{check_dg11_in_e_content_${dg_hash_algorithm}, DG11_MAX_LEN, dg11_address},
     ${evm ? "calculate_param_commitment_sha2" : "calculate_param_commitment"}, committed_inputs, HOLDER_LINK_SAME_DOCUMENT,
 };
@@ -513,7 +513,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // The chain from the certificate registry to eContent is proven by the ID's other proofs, so
     // an address from the chip has no anchors of its own
     let core = AddressCore {
-        verification_method: VERIFICATION_METHOD_ICAO_CHIP,
+        verification_method: ADDRESS_METHOD_CHIP,
         holder_link: HOLDER_LINK_SAME_DOCUMENT,
         anchors: [0; 129],
     };
@@ -523,8 +523,6 @@ ${unconstrained ? "unconstrained " : ""}fn main(
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }
-
-global VERIFICATION_METHOD_ICAO_CHIP: u16 = 100;
 `
 
 const DATA_INTEGRITY_CHECK_TEMPLATE = (

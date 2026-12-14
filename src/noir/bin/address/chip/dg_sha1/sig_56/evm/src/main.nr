@@ -7,6 +7,7 @@ use commitment::nullify;
 use common::calculate_private_nullifier;
 use data_check_expiry::check_expiry_from_date;
 use proof_of_address::{
+    ADDRESS_METHOD_CHIP,
     AddressCore,
     calculate_param_commitment_sha2,
     check_canonical_address,
@@ -78,7 +79,7 @@ fn main(
     // The chain from the certificate registry to eContent is proven by the ID's other proofs, so
     // an address from the chip has no anchors of its own
     let core = AddressCore {
-        verification_method: VERIFICATION_METHOD_ICAO_CHIP,
+        verification_method: ADDRESS_METHOD_CHIP,
         holder_link: HOLDER_LINK_SAME_DOCUMENT,
         anchors: [0; 129],
     };
@@ -87,5 +88,3 @@ fn main(
 
     (param_commitment, nullifier_type, nullifier, oprf_pk_hash)
 }
-
-global VERIFICATION_METHOD_ICAO_CHIP: u16 = 100;
