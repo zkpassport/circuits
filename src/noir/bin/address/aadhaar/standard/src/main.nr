@@ -1,6 +1,6 @@
 // The address an Aadhaar Secure QR code carries, signed by a UIDAI key in the certificate
-// registry. The QR code is the one the Aadhaar base proof committed: its commitment is rebuilt from
-// the same QR data and must equal comm_in.
+// registry. comm_in ties the QR code to the base proof's holder: the commitment rebuilt from its
+// name, reference ID digits, birth date, gender, signing day and photo must equal comm_in.
 
 use aadhaar::{
     AADHAAR_DELIMITER_COUNT, AADHAAR_MAX_DATA_LENGTH, address_bounds,
