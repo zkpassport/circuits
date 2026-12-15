@@ -70,9 +70,9 @@ struct KeyDescriptionLayout {
 /// Walks the KeyDescription structurally. The attestation OID is anchored on its first
 /// occurrence and the attacker-chosen `attestationChallenge` is skipped by length, so no
 /// field can be read from bytes the app controls.
-/// Framing: 04 extension OCTET STRING -> 30 KeyDescription -> attestationVersion,
-/// attestationSecurityLevel, keyMintVersion, keyMintSecurityLevel, attestationChallenge,
-/// uniqueId, softwareEnforced, hardwareEnforced.
+/// Framing: optional 01 critical BOOLEAN -> 04 extension OCTET STRING -> 30 KeyDescription ->
+/// attestationVersion, attestationSecurityLevel, keyMintVersion, keyMintSecurityLevel,
+/// attestationChallenge, uniqueId, softwareEnforced, hardwareEnforced.
 fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     tbs: [u8; TBS_MAX_LEN],
 ) -> KeyDescriptionLayout {
@@ -83,6 +83,11 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     );
 
     let mut p: u32 = oid_offset + OID_ANDROID_KEY_ATTESTATION.len();
+    // DER leaves out the default critical flag, but some StrongBox chips write it (01 01 00)
+    if tbs[p] == 0x01 {
+        assert(tbs[p + 1] == 0x01, "critical flag must be a one-byte BOOLEAN");
+        p += 3;
+    }
     p = expect_enter(tbs, p, 0x04);
     let (description_len, description_consumed) = read_der_length(tbs, p + 1);
     let description_end = p + 1 + description_consumed + description_len;
