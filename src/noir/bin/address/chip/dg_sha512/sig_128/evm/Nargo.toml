@@ -1,0 +1,12 @@
+[package]
+name = "address_chip_dg_sha512_sig_128_evm"
+type = "bin"
+authors = ["Theo Madzou", "Michael Elliot"]
+compiler_version = ">=1.0.0"
+
+[dependencies]
+proof_of_address = { path = "../../../../../../lib/proof-of-address" }
+commitment = { path = "../../../../../../lib/commitment/scoped-nullifier" }
+common = { path = "../../../../../../lib/commitment/common" }
+data_check_expiry = { path = "../../../../../../lib/data-check/expiry" }
+utils = { path = "../../../../../../lib/utils" }

@@ -1,5 +1,5 @@
 use crate::constants::{APP_ATTEST_ENV_DEVELOPMENT, APP_ATTEST_ENV_PRODUCTION, CLIENT_DATA_HASH_LEN};
-use utils::{find_subarray_index, get_array_slice, unsafe_get_asn1_element_length};
+use utils::{der, find_subarray_index, get_array_slice, unsafe_get_asn1_element_length};
 pub mod constants;
 use crate::get_client_data_hash;
 use constants::{AAGUID_DEVELOPMENT, AAGUID_PRODUCTION, OID_APPLE_APP_ID, OID_APPLE_NONCE_ID};
@@ -19,7 +19,9 @@ pub fn get_nonce_from_credential_tbs<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN
     let mut found = false;
     // Search for the OCTET STRING pattern (04 20) which indicates 32 bytes follow
     for i in 0..NONCE_SEARCH_DISTANCE {
-        if (tbs[oid_offset + 11 + i] == 0x04) & (tbs[oid_offset + 11 + i + 1] == 0x20) & !found {
+        if (tbs[oid_offset + 11 + i] == der::OCTET_STRING)
+            & (tbs[oid_offset + 11 + i + 1] == 0x20)
+            & !found {
             nonce_offset = oid_offset + 11 + i + 2; // Skip the OCTET STRING tag and length
             found = true;
         }
@@ -76,7 +78,7 @@ pub fn get_app_id_from_credential_tbs<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: 
     // Search for the OCTET STRING tag (0x04) and read the length byte that follows
     for i in 0..OCTET_STRING_SEARCH_DISTANCE {
         if (sixth_item_offset + i + 1 < TBS_MAX_LEN) & !found_app_id {
-            if tbs[sixth_item_offset + i] == 0x04 {
+            if tbs[sixth_item_offset + i] == der::OCTET_STRING {
                 app_id_length = tbs[sixth_item_offset + i + 1] as u32; // Read the length byte
                 app_id_offset = sixth_item_offset + i + 2; // Skip the OCTET STRING tag and length
                 found_app_id = true;

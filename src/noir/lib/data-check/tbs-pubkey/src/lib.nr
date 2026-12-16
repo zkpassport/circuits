@@ -1,6 +1,6 @@
 pub mod tests;
 
-use utils::read_der_length;
+use utils::der::{self, read_length};
 
 /// Check that an RSA public key exists in a certificate TBS, bound to its
 /// SubjectPublicKeyInfo DER framing.
@@ -27,25 +27,25 @@ pub fn verify_rsa_pubkey_in_tbs<let PUBKEY_SIZE: u32, let TBS_SIZE: u32>(
 
     let mut p: u32 = rsaenc_oid_offset + rsaenc_oid.len();
     // Skip the optional NULL parameters (05 00) when present.
-    if tbs[p] == 0x05 {
+    if tbs[p] == der::NULL {
         assert(tbs[p + 1] == 0x00, "Malformed NULL parameters in SPKI");
         p += 2;
     }
 
     // BIT STRING -> unused-bits octet -> RSAPublicKey SEQUENCE -> modulus INTEGER.
-    assert(tbs[p] == 0x03, "BIT STRING tag not found in SPKI");
-    let (bitstr_len, bitstr_len_bytes) = read_der_length(tbs, p + 1);
+    assert(tbs[p] == der::BIT_STRING, "BIT STRING tag not found in SPKI");
+    let (bitstr_len, bitstr_len_bytes) = read_length(tbs, p + 1);
     p += 1 + bitstr_len_bytes;
 
     assert(tbs[p] == 0x00, "BIT STRING unused-bits octet must be zero");
     p += 1;
 
-    assert(tbs[p] == 0x30, "RSAPublicKey SEQUENCE tag not found");
-    let (seq_len, seq_len_bytes) = read_der_length(tbs, p + 1);
+    assert(tbs[p] == der::SEQUENCE, "RSAPublicKey SEQUENCE tag not found");
+    let (seq_len, seq_len_bytes) = read_length(tbs, p + 1);
     p += 1 + seq_len_bytes;
 
-    assert(tbs[p] == 0x02, "Modulus INTEGER tag not found");
-    let (modulus_len, mod_len_bytes) = read_der_length(tbs, p + 1);
+    assert(tbs[p] == der::INTEGER, "Modulus INTEGER tag not found");
+    let (modulus_len, mod_len_bytes) = read_length(tbs, p + 1);
     p += 1 + mod_len_bytes;
 
     // DER prepends a 0x00 to the top-bit-set modulus, so content is PUBKEY_SIZE + 1.
@@ -60,7 +60,7 @@ pub fn verify_rsa_pubkey_in_tbs<let PUBKEY_SIZE: u32, let TBS_SIZE: u32>(
 
     // publicExponent INTEGER follows the modulus: 0x02 | <length> | <big-endian bytes>.
     let exp_start: u32 = p + PUBKEY_SIZE;
-    assert(tbs[exp_start] == 0x02, "Exponent INTEGER tag not found after pubkey");
+    assert(tbs[exp_start] == der::INTEGER, "Exponent INTEGER tag not found after pubkey");
     let exponent_bytes_length: u32 = tbs[exp_start + 1] as u32;
     assert(exponent_bytes_length >= 1, "Exponent length must be at least 1 byte");
     assert(exponent_bytes_length <= 4, "Exponent cannot be greater than 4 bytes");
@@ -105,13 +105,16 @@ pub fn verify_ecdsa_pubkey_in_tbs<let PUBKEY_SIZE: u32, let TBS_SIZE: u32>(
     // ECParameters SEQUENCE (0x30, common for brainpool). Bind only the framing, not the
     // tag, so both encodings are accepted; the curve is enforced downstream.
     let mut p: u32 = ec_pubkey_oid_offset + ec_pubkey_oid.len();
-    assert((tbs[p] == 0x06) | (tbs[p] == 0x30), "EC params element not found in SPKI");
-    let (params_len, params_len_bytes) = read_der_length(tbs, p + 1);
+    assert(
+        (tbs[p] == der::OBJECT_IDENTIFIER) | (tbs[p] == der::SEQUENCE),
+        "EC params element not found in SPKI",
+    );
+    let (params_len, params_len_bytes) = read_length(tbs, p + 1);
     p += 1 + params_len_bytes + params_len;
 
     // BIT STRING: unused-bits octet (0x00), uncompressed-point prefix (0x04), x, y.
-    assert(tbs[p] == 0x03, "BIT STRING tag not found in SPKI");
-    let (bitstr_len, bitstr_len_bytes) = read_der_length(tbs, p + 1);
+    assert(tbs[p] == der::BIT_STRING, "BIT STRING tag not found in SPKI");
+    let (bitstr_len, bitstr_len_bytes) = read_length(tbs, p + 1);
     p += 1 + bitstr_len_bytes;
     assert(bitstr_len == 2 * PUBKEY_SIZE + 2, "EC point length does not match key size");
     assert(tbs[p] == 0x00, "BIT STRING unused-bits octet must be zero");
