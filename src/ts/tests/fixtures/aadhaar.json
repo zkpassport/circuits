@@ -2980,7 +2980,7 @@
     0
   ],
   "photoHashNormalized": "0x1944284739f505d5592d9c3febefd4685e717ffbb9a265f21add77f1e2260797",
-  "privateNullifier": "0x2137af9f0caaa944a50ff7e711305f4504f9b060f60f62c7fc986698aa9fcddc",
-  "commOut": "0x1d16097b2c06feda322f0e62e93734ffe8f810bb7a8b686c91ca878d1ecd97f2",
+  "privateNullifier": "0x21cc1faa9ad87b54b01e38cd2820bd7429c9da053c694b58a9746a991e46682f",
+  "commOut": "0x00ed1bca3f11127702ab1eb096a15d54558d306d713724931b0448ed9d650c4e",
   "certificateRegistryRoot": "0x29d4e177eb4dec40e5ce8d4e9de1a547077494493d4c41f97b0ad226e11d5b2d"
 }

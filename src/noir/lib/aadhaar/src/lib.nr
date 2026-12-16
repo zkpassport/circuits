@@ -6,8 +6,12 @@ use common::{
 use date::Date;
 use poseidon::poseidon2::Poseidon2;
 use utils::{
-    constants::{DG1_LENGTH, SHA256_IDENTIFIER},
+    constants::{DG1_LENGTH, DG1_TO_MRZ_OFFSET, PASSPORT_MRZ_GENDER_INDEX, SHA256_IDENTIFIER},
+    get_dob_from_mrz,
+    get_document_number_from_mrz,
     get_expiry_date_from_mrz,
+    get_name_from_mrz,
+    pack_be_bytes_into_fields,
     types::{DG1Data, SaltedValue},
 };
 
@@ -28,6 +32,9 @@ global DELIMITER: u8 = 255;
 global HEADER_SCAN_LENGTH: u32 = 1024;
 global NAME_MAX_LENGTH: u32 = 64;
 global MRZ_NAME_LENGTH: u32 = 39;
+/// The length of the fields the nullifier is derived from: the name, the last 4 Aadhaar digits,
+/// the date of birth and the gender
+global NULLIFIER_FIELDS_LENGTH: u32 = MRZ_NAME_LENGTH + 4 + 6 + 1;
 global LT: u8 = 60;
 
 // Field positions in V1; V2 adds one for its version
@@ -35,6 +42,11 @@ global REFERENCE_ID_POSITION: u32 = 1;
 global NAME_POSITION: u32 = 2;
 global DOB_POSITION: u32 = 3;
 global GENDER_POSITION: u32 = 4;
+
+// Care of, district, landmark, house, location, PIN code, post office, state, street,
+// sub-district and VTC
+global FIRST_ADDRESS_POSITION: u32 = 5;
+global LAST_ADDRESS_POSITION: u32 = 15;
 
 global DG1_HEADER: [u8; 5] = [0x61, 0x5B, 0x5F, 0x1F, 0x58];
 global DOCUMENT_TYPE: [u8; 2] = [73, 68];
@@ -336,12 +348,36 @@ pub fn parse_aadhaar_data(
     }
 }
 
-// The signature changes with every QR code, so the nullifier comes from the photo, which doesn't
-pub fn calculate_aadhaar_private_nullifier(photo_hash: [u8; 32]) -> Field {
-    Poseidon2::hash(
-        [AADHAAR_NULLIFIER_DOMAIN, normalize_dg2_hash(photo_hash)],
-        2,
-    )
+/// Where the 11 address fields are in the QR data: the start of the first and the length up to the
+/// end of the last, the delimiters between them included
+pub fn address_bounds(delimiter_indices: [u32; AADHAAR_DELIMITER_COUNT], v2: bool) -> (u32, u32) {
+    let offset = if v2 { 1 } else { 0 };
+    let start = field_start(delimiter_indices, FIRST_ADDRESS_POSITION + offset);
+    (start, delimiter_indices[LAST_ADDRESS_POSITION + offset] - start)
+}
+
+/// The Aadhaar private nullifier comes from the signed fields UIDAI limits changes to, as the DG1
+/// carries them: the name, the last 4 digits of the Aadhaar number, the date of birth and the
+/// gender. The signature changes with every QR code and the photo can be updated without limit,
+/// so either would let one resident get a new identity each time.
+pub fn calculate_aadhaar_private_nullifier(dg1: DG1Data) -> Field {
+    let name = get_name_from_mrz(dg1);
+    let document_number = get_document_number_from_mrz(dg1);
+    let date_of_birth = get_dob_from_mrz(dg1);
+
+    let mut fields: [u8; NULLIFIER_FIELDS_LENGTH] = [0; NULLIFIER_FIELDS_LENGTH];
+    for i in 0..MRZ_NAME_LENGTH {
+        fields[i] = name[i];
+    }
+    for i in 0..4 {
+        fields[MRZ_NAME_LENGTH + i] = document_number[DOCUMENT_NUMBER_MASK.len() + i];
+    }
+    for i in 0..6 {
+        fields[MRZ_NAME_LENGTH + 4 + i] = date_of_birth[i];
+    }
+    fields[MRZ_NAME_LENGTH + 10] = dg1[DG1_TO_MRZ_OFFSET + PASSPORT_MRZ_GENDER_INDEX];
+    let packed: [Field; 2] = pack_be_bytes_into_fields::<NULLIFIER_FIELDS_LENGTH, 2, 31>(fields);
+    Poseidon2::hash([AADHAAR_NULLIFIER_DOMAIN, packed[0], packed[1]], 3)
 }
 
 pub fn verify_uidai_key_in_registry(
@@ -387,7 +423,7 @@ pub fn commit_to_disclosure_aadhaar(
     dg2_hash_salt: Field,
     private_nullifier_salt: Field,
 ) -> (Field, Field) {
-    let private_nullifier = calculate_aadhaar_private_nullifier(aadhaar.photo_hash);
+    let private_nullifier = calculate_aadhaar_private_nullifier(aadhaar.dg1);
     let comm_out = hash_salt_dg1_dg2_hash_private_nullifier(
         SaltedValue::from_value(dg1_salt, aadhaar.dg1),
         SaltedValue::from_value(expiry_date_salt, get_expiry_date_from_mrz(aadhaar.dg1)),
