@@ -70,6 +70,35 @@ global PLANTED_SPOOF_MARKER: [u8; 26] = [
     0x31, 0x00, //             signatureDigests SET, empty
 ];
 
+// Offsets in the TBS above of the end of the attestation extension OID, and of the two-byte
+// lengths that enclose that extension: TBSCertificate, [3] extensions, extensions SEQUENCE and
+// the extension SEQUENCE.
+global ATTESTATION_OID_END_OFFSET: u32 = 285;
+global ENCLOSING_LENGTH_OFFSETS: [u32; 4] = [2, 247, 251, 271];
+
+// The TBS above with `critical_flag` written between the attestation extension OID and its
+// value, as some StrongBox chips do, and the enclosing lengths grown to fit.
+fn with_critical_flag(critical_flag: [u8; 3]) -> [u8; 1000] {
+    let mut tbs = [0u8; 1000];
+    for i in 0..1000 - 3 {
+        if i < ATTESTATION_OID_END_OFFSET {
+            tbs[i] = REAL_CREDENTIAL_TBS[i];
+        } else {
+            tbs[i + 3] = REAL_CREDENTIAL_TBS[i];
+        }
+    }
+    for i in 0..3 {
+        tbs[ATTESTATION_OID_END_OFFSET + i] = critical_flag[i];
+    }
+    for i in 0..ENCLOSING_LENGTH_OFFSETS.len() {
+        let offset = ENCLOSING_LENGTH_OFFSETS[i];
+        let length = (tbs[offset] as u32) * 256 + (tbs[offset + 1] as u32) + 3;
+        tbs[offset] = (length / 256) as u8;
+        tbs[offset + 1] = (length % 256) as u8;
+    }
+    tbs
+}
+
 fn expected_app_id() -> ([u8; 32], u32) {
     let s = "app.zkpassport.zkpassport".as_bytes();
     let mut e = [0u8; 32];
@@ -102,6 +131,21 @@ fn test_get_app_id_ignores_planted_challenge() {
     let (expected, expected_len) = expected_app_id();
     assert(len == expected_len, "planted challenge changed the app id length");
     assert(app_id == expected, "planted challenge spoofed the app id");
+}
+
+// The FCNT M08's StrongBox writes the default critical flag of the attestation extension
+#[test]
+fn test_get_app_id_with_explicit_critical_flag() {
+    let (app_id, len): ([u8; 32], u32) =
+        get_app_id_from_credential_tbs(with_critical_flag([0x01, 0x01, 0x00]));
+    let (expected, expected_len) = expected_app_id();
+    assert(len == expected_len, "critical flag changed the app id length");
+    assert(app_id == expected, "critical flag changed the app id");
+}
+
+#[test(should_fail_with = "critical flag must be a one-byte BOOLEAN")]
+fn test_get_app_id_rejects_malformed_critical_flag() {
+    let _: ([u8; 32], u32) = get_app_id_from_credential_tbs(with_critical_flag([0x01, 0x02, 0x00]));
 }
 
 #[test]

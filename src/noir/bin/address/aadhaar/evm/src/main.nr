@@ -105,7 +105,7 @@ fn main(
     // nullifier is handed on as its salted hash only
     let salted_private_nullifier = SaltedValue::from_value(
         private_nullifier_salt,
-        calculate_aadhaar_private_nullifier(aadhaar.photo_hash),
+        calculate_aadhaar_private_nullifier(aadhaar.dg1),
     );
     let zero_oprf_proof = commitment::OPRFProof {
         pk: commitment::BabyJubJubPoint { x: 0, y: 0 },

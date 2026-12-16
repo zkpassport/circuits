@@ -1,7 +1,7 @@
 use common::{calculate_scoped_nullifier, hash_salt_dg1_dg2_hash_private_nullifier};
 use oprf::oprf_output::verified_oprf;
 use poseidon::poseidon2::Poseidon2;
-pub use babyjubjub::BabyJubJubPoint;
+pub use utils::types::BabyJubJubPoint;
 pub use utils::types::OPRFProof;
 use utils::{
     constants::{
@@ -64,11 +64,10 @@ pub fn nullify(
 
         let oprf_output = verified_oprf(
             oprf_proof.beta,
-            oprf_proof.pk,
+            babyjubjub::BabyJubJubPointInSubgroup::new(oprf_proof.pk.x, oprf_proof.pk.y),
             oprf_proof.dlog_e,
             oprf_proof.dlog_s,
-            oprf_proof.response_blinded,
-            oprf_proof.response,
+            babyjubjub::BabyJubJubPoint::new(oprf_proof.response.x, oprf_proof.response.y),
             salted_private_nullifier.value,
             DS_DLOG,
             DS_OPRF,

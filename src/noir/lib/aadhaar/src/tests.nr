@@ -159,8 +159,28 @@ fn test_unknown_version() {
     let _ = parse_aadhaar_data(qr.data, qr.length, qr.delimiters(18));
 }
 
+fn nullifier_of<let R: u32, let N: u32, let D: u32, let G: u32, let P: u32>(
+    reference_id: str<R>,
+    name: str<N>,
+    date_of_birth: str<D>,
+    gender: str<G>,
+    photo: [u8; P],
+) -> Field {
+    let builder = QrBuilder::new()
+        .field("V2")
+        .field("2")
+        .field(reference_id)
+        .field(name)
+        .field(date_of_birth)
+        .field(gender);
+    let qr = address(builder).field("5678").bytes(photo);
+    calculate_aadhaar_private_nullifier(
+        parse_aadhaar_data(qr.data, qr.length, qr.delimiters(18)).dg1,
+    )
+}
+
 #[test]
-fn test_nullifier_independent_of_signing_time() {
+fn test_nullifier_independent_of_signing_time_and_photo() {
     let first = sample_v2();
     let builder = QrBuilder::new()
         .field("V2")
@@ -169,16 +189,40 @@ fn test_nullifier_independent_of_signing_time() {
         .field("Rahul Kumar Sharma")
         .field("15-08-1990")
         .field("M");
-    let second = address(builder).field("5678").bytes(PHOTO);
+    let second = address(builder).field("5678").bytes([0xFF, 0x4F, 0xFF, 0x51, 0x00, 0x30, 0x01]);
     let a = parse_aadhaar_data(first.data, first.length, first.delimiters(18));
     let b = parse_aadhaar_data(second.data, second.length, second.delimiters(18));
+    assert(a.photo_hash != b.photo_hash);
     assert_eq(
-        calculate_aadhaar_private_nullifier(a.photo_hash),
-        calculate_aadhaar_private_nullifier(b.photo_hash),
+        calculate_aadhaar_private_nullifier(a.dg1),
+        calculate_aadhaar_private_nullifier(b.dg1),
     );
-    let (comm_a, _) = commit_to_disclosure_aadhaar(a, 1, 2, 3, 4);
-    let (comm_b, _) = commit_to_disclosure_aadhaar(b, 1, 2, 3, 4);
+    let (comm_a, nullifier_a) = commit_to_disclosure_aadhaar(a, 1, 2, 3, 4);
+    let (comm_b, nullifier_b) = commit_to_disclosure_aadhaar(b, 1, 2, 3, 4);
     assert(comm_a != comm_b);
+    assert_eq(nullifier_a, nullifier_b);
+}
+
+#[test]
+fn test_nullifier_changes_with_each_identity_field() {
+    let reference = "123420260315123045678";
+    let base = nullifier_of(reference, "Rahul Kumar Sharma", "15-08-1990", "M", PHOTO);
+    // Same value as @zkpassport/utils gives for this resident
+    assert_eq(base, 0x21cc1faa9ad87b54b01e38cd2820bd7429c9da053c694b58a9746a991e46682f);
+    assert_eq(base, nullifier_of(reference, "RAHUL KUMAR-SHARMA", "15-08-1990", "M", PHOTO));
+    assert(base != nullifier_of(reference, "Rahul Kumar Sharmaa", "15-08-1990", "M", PHOTO));
+    assert(
+        base
+            != nullifier_of(
+                "123520260315123045678",
+                "Rahul Kumar Sharma",
+                "15-08-1990",
+                "M",
+                PHOTO,
+            ),
+    );
+    assert(base != nullifier_of(reference, "Rahul Kumar Sharma", "16-08-1990", "M", PHOTO));
+    assert(base != nullifier_of(reference, "Rahul Kumar Sharma", "15-08-1990", "F", PHOTO));
 }
 
 #[test]
