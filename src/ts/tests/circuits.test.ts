@@ -1809,6 +1809,21 @@ describe("subcircuits - RSA PKCS", () => {
       expect(currentDate.getTime()).toEqual(nowTimestamp * 1000)
     })
 
+    test("proves and verifies with bb.js", async () => {
+      const inputs = await getAgeCircuitInputs(
+        state.helper.passport as any,
+        { age: { gte: 18 } },
+        INTEGRITY_TO_DISCLOSURE_SALTS,
+        0n,
+        0n,
+        0n,
+        nowTimestamp,
+      )
+      if (!inputs) throw new Error("Unable to generate compare-age circuit inputs")
+      const proof = await circuit.prove(inputs, { circuitName: `compare_age` })
+      expect(await circuit.verify(proof)).toBe(true)
+    })
+
     test("less than", async () => {
       const age = calculateAge(state.helper.passport)
       const query: Query = {
