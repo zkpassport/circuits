@@ -9,6 +9,7 @@ pub global HIGH_TAG_NUMBER: u8 = 0x1f;
 /// A length byte with this bit set counts the length bytes that follow in its low bits
 pub global LONG_FORM: u8 = 0x80;
 
+pub global BOOLEAN: u8 = 0x01;
 pub global INTEGER: u8 = 0x02;
 pub global BIT_STRING: u8 = 0x03;
 pub global OCTET_STRING: u8 = 0x04;

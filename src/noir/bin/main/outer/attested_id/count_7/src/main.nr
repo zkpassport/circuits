@@ -112,8 +112,8 @@ fn main(
             | (verification_method == VERIFICATION_METHOD_ATTESTED_CAPTURE_ANDROID),
         "Not a Tier 2 verification method",
     );
-    // The attestation's date: the integrity token's on Android, the App Attest credential
-    // certificate's notBefore on iOS (a fresh key is attested for every face match)
+    // The attestation's date: the attested key's creation time on Android, the App Attest
+    // credential certificate's notBefore on iOS (a fresh key is attested for every face match)
     let attested_date = attested_id_proof.public_inputs[0] as u64;
     let comm_out = attested_id_proof.public_inputs[1];
     let attested_param_commitment = attested_id_proof.public_inputs[2];
