@@ -126,7 +126,7 @@ export class Circuit {
           keccak: (options && options.evm) ?? false,
         })
         proof = {
-          proof: getProofData(result.proof.join(""), 0).proof,
+          proof: getProofData(Buffer.from(result.proof).toString("hex"), 0).proof,
           publicInputs: result.publicInputs,
         }
       }
@@ -138,7 +138,7 @@ export class Circuit {
     await this.init(recursive)
     if (!this.backend) throw new Error("Backend not initialized")
     const proofData = {
-      proof: Buffer.from(proof.proof.join(""), "hex"),
+      proof: Buffer.from(proof.proof.map((x) => x.replace(/^0x/, "")).join(""), "hex"),
       publicInputs: proof.publicInputs,
     }
     return await this.backend.verifyProof(proofData, {
