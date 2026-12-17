@@ -9,8 +9,20 @@ pub global ANDROID_KEY_ORIGIN_SECURELY_IMPORTED: u8 = 4;
 pub global OID_ANDROID_KEY_ATTESTATION: [u8; 12] =
     [0x06, 0x0A, 0x2B, 0x06, 0x01, 0x04, 0x01, 0xD6, 0x79, 0x02, 0x01, 0x11];
 
+// Where the key lives and the attestation is produced: 0 is software, which is not accepted
+// The secure world of the main processor (TEE)
 pub global KM_SECURITY_LEVEL_TRUSTED_ENVIRONMENT: u8 = 1;
+// A dedicated secure chip
 pub global KM_SECURITY_LEVEL_STRONGBOX: u8 = 2;
+
+// Tags of the authorization list entries read from the KeyDescription: context-specific,
+// constructed, with the tag number in the two bytes that follow
+// creationDateTime [701]
+pub global TAG_CREATION_DATE_TIME: [u8; 3] = [0xBF, 0x85, 0x3D];
+// rootOfTrust [704]
+pub global TAG_ROOT_OF_TRUST: [u8; 3] = [0xBF, 0x85, 0x40];
+// attestationApplicationId [709]
+pub global TAG_ATTESTATION_APPLICATION_ID: [u8; 3] = [0xBF, 0x85, 0x45];
 
 // The bootloader verified the OS with the key the OEM fused into the device
 pub global VERIFIED_BOOT_STATE_VERIFIED: u8 = 0;

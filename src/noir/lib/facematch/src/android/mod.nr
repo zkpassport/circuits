@@ -12,7 +12,10 @@ use utils::der::{self, read_length};
 pub mod constants;
 pub mod hardware;
 pub mod revocation;
-use constants::{ANDROID_KEY_ORIGIN_GENERATED, OID_ANDROID_KEY_ATTESTATION};
+use constants::{
+    ANDROID_KEY_ORIGIN_GENERATED, OID_ANDROID_KEY_ATTESTATION, TAG_ATTESTATION_APPLICATION_ID,
+    TAG_CREATION_DATE_TIME, TAG_ROOT_OF_TRUST,
+};
 pub mod tests;
 
 /// Advance from a TLV's tag octet (at `pos`) to the start of its content (descend into
@@ -34,7 +37,7 @@ fn skip_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
 /// use (e.g. attestationApplicationId [709] = BF 85 45).
 fn tag_length<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
     let mut len: u32 = 1;
-    if (tbs[pos] & 0x1F) == 0x1F {
+    if (tbs[pos] & der::HIGH_TAG_NUMBER) == der::HIGH_TAG_NUMBER {
         let mut done: bool = false;
         for i in 0..4 {
             if !done {
@@ -68,7 +71,10 @@ struct KeyDescriptionLayout {
 }
 
 fn read_enumerated<let N: u32>(tbs: [u8; N], pos: u32) -> u8 {
-    assert((tbs[pos] == 0x0A) & (tbs[pos + 1] == 0x01), "expected a one-byte ENUMERATED");
+    assert(
+        (tbs[pos] == der::ENUMERATED) & (tbs[pos + 1] == 0x01),
+        "expected a one-byte ENUMERATED",
+    );
     tbs[pos + 2]
 }
 
@@ -89,7 +95,7 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
 
     let mut p: u32 = oid_offset + OID_ANDROID_KEY_ATTESTATION.len();
     // DER leaves out the default critical flag, but some StrongBox chips write it (01 01 00)
-    if tbs[p] == 0x01 {
+    if tbs[p] == der::BOOLEAN {
         assert(tbs[p + 1] == 0x01, "critical flag must be a one-byte BOOLEAN");
         p += 3;
     }
@@ -115,7 +121,7 @@ fn get_key_description_layout<let TBS_MAX_LEN: u32>(
     assert(software_enforced_end <= description_end, "softwareEnforced exceeds KeyDescription");
 
     p = software_enforced_end;
-    assert(tbs[p] == 0x30, "hardwareEnforced SEQUENCE not found");
+    assert(tbs[p] == der::SEQUENCE, "hardwareEnforced SEQUENCE not found");
     let (hw_len, hw_consumed) = read_length(tbs, p + 1);
     let hardware_enforced_start = p + 1 + hw_consumed;
     let hardware_enforced_end = hardware_enforced_start + hw_len;
@@ -167,14 +173,14 @@ fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>
         tbs,
         layout.software_enforced_start,
         layout.software_enforced_end,
-        [0xBF, 0x85, 0x45],
+        TAG_ATTESTATION_APPLICATION_ID,
     );
     q = der::expect(tbs, q, der::OCTET_STRING).1;
     q = der::expect(tbs, q, der::SEQUENCE).1;
     let packages_offset = q;
     q = der::expect(tbs, q, der::SET).1;
     q = der::expect(tbs, q, der::SEQUENCE).1;
-    assert(tbs[q] == 0x04, "packageName OCTET STRING not found");
+    assert(tbs[q] == der::OCTET_STRING, "packageName OCTET STRING not found");
     let (app_id_length, app_id_len_bytes) = read_length(tbs, q + 1);
     let app_id_offset = q + 1 + app_id_len_bytes;
     assert(app_id_offset + app_id_length <= TBS_MAX_LEN, "App ID exceeds certificate bounds");
@@ -189,7 +195,10 @@ fn get_attestation_application_id<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>
 
     let mut d = skip_element(tbs, packages_offset);
     d = der::expect(tbs, d, der::SET).1;
-    assert((tbs[d] == 0x04) & (tbs[d + 1] == 32), "signature digest must be a SHA-256 digest");
+    assert(
+        (tbs[d] == der::OCTET_STRING) & (tbs[d + 1] == 32),
+        "signature digest must be a SHA-256 digest",
+    );
     assert(d + 2 + 32 <= layout.software_enforced_end, "signature digest exceeds softwareEnforced");
     let mut signing_digest = [0u8; 32];
     for i in 0..32 {
@@ -226,7 +235,7 @@ pub struct AndroidKeyDescription<let APP_ID_MAX_LEN: u32> {
 
 /// Reads creationDateTime [701], milliseconds since the epoch, as unix seconds
 fn read_creation_timestamp<let N: u32>(tbs: [u8; N], pos: u32) -> u64 {
-    assert(tbs[pos] == 0x02, "creationDateTime INTEGER not found");
+    assert(tbs[pos] == der::INTEGER, "creationDateTime INTEGER not found");
     let len = tbs[pos + 1] as u32;
     assert((len >= 1) & (len <= 8), "creationDateTime too long");
     assert(tbs[pos + 2] < 0x80, "creationDateTime must be positive");
@@ -251,16 +260,16 @@ pub fn get_key_description<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
         tbs,
         layout.hardware_enforced_start,
         layout.hardware_enforced_end,
-        [0xBF, 0x85, 0x40],
+        TAG_ROOT_OF_TRUST,
     );
     r = der::expect(tbs, r, der::SEQUENCE).1;
-    assert((tbs[r] == 0x04) & (tbs[r + 1] == 32), "verifiedBootKey must be 32 bytes");
+    assert((tbs[r] == der::OCTET_STRING) & (tbs[r + 1] == 32), "verifiedBootKey must be 32 bytes");
     let mut verified_boot_key = [0u8; 32];
     for i in 0..32 {
         verified_boot_key[i] = tbs[r + 2 + i];
     }
     r += 34;
-    assert((tbs[r] == 0x01) & (tbs[r + 1] == 0x01), "deviceLocked BOOLEAN not found");
+    assert((tbs[r] == der::BOOLEAN) & (tbs[r + 1] == 0x01), "deviceLocked BOOLEAN not found");
     let device_locked = tbs[r + 2] != 0;
     r += 3;
     let verified_boot_state = read_enumerated(tbs, r);
@@ -270,7 +279,7 @@ pub fn get_key_description<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
         tbs,
         layout.software_enforced_start,
         layout.software_enforced_end,
-        [0xBF, 0x85, 0x3D],
+        TAG_CREATION_DATE_TIME,
     );
     let key_creation_timestamp = read_creation_timestamp(tbs, creation_offset);
 
@@ -291,7 +300,7 @@ pub fn get_key_description<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
 /// 20 octets (RFC 5280), plus a leading zero when the top bit is set, so they fit in a Field.
 pub fn get_tbs_serial_number<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> Field {
     let mut p = der::expect(tbs, 0, der::SEQUENCE).1;
-    if tbs[p] == 0xA0 {
+    if tbs[p] == der::context_tag(0) {
         p = skip_element(tbs, p);
     }
     assert(tbs[p] == der::INTEGER, "serialNumber INTEGER not found");
