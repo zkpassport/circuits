@@ -82,6 +82,7 @@ import {
   buildAndroidAttestedIdInputs,
   ANDROID_INTEGRITY_PUBLIC_KEY_HASH,
   ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+  androidSignerEntry,
   getAndroidTree,
   buildIosAttestedIdInputs,
   calculateAttestationParamCommitment,
@@ -1047,7 +1048,7 @@ describe("subcircuits - RSA PKCS", () => {
       "fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c",
       "hex",
     )
-    const DEBUG_SIGNER = { type: ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, value: DEBUG_SIGNING_DIGEST }
+    let DEBUG_SIGNER: Awaited<ReturnType<typeof androidSignerEntry>>
     let androidCircuit: Circuit
     let androidEvmCircuit: Circuit
     let tree: Awaited<ReturnType<typeof getAndroidTree>>
@@ -1062,6 +1063,11 @@ describe("subcircuits - RSA PKCS", () => {
       })
 
     beforeAll(async () => {
+      DEBUG_SIGNER = await androidSignerEntry(
+        ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+        "app.zkpassport.zkpassport",
+        DEBUG_SIGNING_DIGEST,
+      )
       tree = await getAndroidTree([DEBUG_SIGNER])
       androidCircuit = Circuit.from(
         "facematch_android_rk_rsa_ik_count_3_ik_ecdsa_p384_sha384_ik_ecdsa_p256_sha256_ik_ecdsa_p256_sha256",

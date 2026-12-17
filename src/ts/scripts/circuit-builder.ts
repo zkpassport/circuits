@@ -854,9 +854,10 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     // locked bootloader, an OS that booted verified, and the package the APK signer vouches for
     let key_description = get_key_description::<_, APP_ID_MAX_LEN>(credential_tbs);
     verify_hardware_device_state(key_description, revocation_root, boot_key_index, boot_key_path);
-    verify_app_signer(key_description.app_signing_digest, environment, revocation_root, app_signer_index, app_signer_path);
     let app_id_length = key_description.app_id_length;
     assert(key_description.app_id == app_id, "Failed to verify app_id");
+    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
+    verify_app_signer(app_id_hash, key_description.app_signing_digest, environment, revocation_root, app_signer_index, app_signer_path);
 
     ${
       attested
@@ -945,7 +946,6 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     );`
     }
 
-    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     ${
       address
         ? `let core = AddressCore {

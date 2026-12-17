@@ -163,15 +163,17 @@ fn main(
         boot_key_index,
         boot_key_path,
     );
+    let app_id_length = key_description.app_id_length;
+    assert(key_description.app_id == app_id, "Failed to verify app_id");
+    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     verify_app_signer(
+        app_id_hash,
         key_description.app_signing_digest,
         environment,
         revocation_root,
         app_signer_index,
         app_signer_path,
     );
-    let app_id_length = key_description.app_id_length;
-    assert(key_description.app_id == app_id, "Failed to verify app_id");
 
     // The face match is the only thing binding a camera-read ID to a person, so it must be strict
     let facematch_mode = FACEMATCH_MODE_STRICT;
@@ -208,7 +210,6 @@ fn main(
         expected_digest,
     );
 
-    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     let param_commitment = calculate_attested_id_param_commitment(
         root_key_leaf,
         environment,

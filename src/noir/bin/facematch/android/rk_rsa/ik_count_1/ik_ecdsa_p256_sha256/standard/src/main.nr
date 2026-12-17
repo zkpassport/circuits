@@ -165,15 +165,17 @@ fn main(
         boot_key_index,
         boot_key_path,
     );
+    let app_id_length = key_description.app_id_length;
+    assert(key_description.app_id == app_id, "Failed to verify app_id");
+    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     verify_app_signer(
+        app_id_hash,
         key_description.app_signing_digest,
         environment,
         revocation_root,
         app_signer_index,
         app_signer_path,
     );
-    let app_id_length = key_description.app_id_length;
-    assert(key_description.app_id == app_id, "Failed to verify app_id");
 
     // Verify the facematch mode in client_data matches the expected facematch mode
     assert(
@@ -209,7 +211,6 @@ fn main(
         zero_oprf_proof,
     );
 
-    let app_id_hash = poseidon2_hash_packed(app_id, app_id_length);
     let param_commitment = calculate_param_commitment(
         root_key_leaf,
         environment,

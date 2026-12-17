@@ -7,6 +7,7 @@ use super::constants::{
     VERIFIED_BOOT_STATE_VERIFIED,
 };
 use super::revocation::is_in_tree;
+use poseidon::poseidon2::Poseidon2;
 use utils::poseidon2_hash_packed;
 
 fn is_hardware_level(level: u8) -> bool {
@@ -51,9 +52,19 @@ pub fn verify_hardware_device_state<let APP_ID_MAX_LEN: u32>(
     }
 }
 
-/// Asserts that the certificate the attested app is signed with is one the tree lists for the
-/// claimed environment, so a development build can not claim production.
+/// What the tree holds for an app signer: the package name together with the certificate, so a
+/// listed certificate vouches only for its own package.
+pub fn get_app_signer_value(app_id_hash: Field, app_signing_digest: [u8; 32]) -> Field {
+    Poseidon2::hash(
+        [app_id_hash, poseidon2_hash_packed(app_signing_digest, 32)],
+        2,
+    )
+}
+
+/// Asserts that the tree lists the attested app's package name with the certificate it is signed
+/// with for the claimed environment, so a development build can not claim production.
 pub fn verify_app_signer(
+    app_id_hash: Field,
     app_signing_digest: [u8; 32],
     environment: u8,
     revocation_root: Field,
@@ -73,7 +84,7 @@ pub fn verify_app_signer(
         is_in_tree(
             revocation_root,
             leaf_type,
-            poseidon2_hash_packed(app_signing_digest, 32),
+            get_app_signer_value(app_id_hash, app_signing_digest),
             app_signer_index,
             app_signer_path,
         ),

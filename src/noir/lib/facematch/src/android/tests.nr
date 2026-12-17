@@ -9,7 +9,7 @@ use super::constants::{
     VERIFIED_BOOT_STATE_VERIFIED,
 };
 use super::{get_app_id_from_credential_tbs, get_key_description, get_tbs_serial_number};
-use super::hardware::{verify_app_signer, verify_hardware_device_state};
+use super::hardware::{get_app_signer_value, verify_app_signer, verify_hardware_device_state};
 use super::revocation::{assert_serial_not_revoked, get_tree_leaf, RevocationProof};
 use poseidon::poseidon2::Poseidon2;
 use utils::{ordered_mt::OrderedMerkleTreeInclusionProof, poseidon2_hash_packed};
@@ -232,12 +232,25 @@ fn test_hardware_device_state_rejects_software_attestation() {
 }
 
 // Root of a tree whose only leaf, at index 0 with zero siblings, is `value` typed `leaf_type`
-fn root_with(leaf_type: Field, value: [u8; 32]) -> Field {
-    let mut current = get_tree_leaf(leaf_type, poseidon2_hash_packed(value, 32));
+fn root_with_value(leaf_type: Field, value: Field) -> Field {
+    let mut current = get_tree_leaf(leaf_type, value);
     for _ in 0..ANDROID_REVOCATION_TREE_DEPTH {
         current = Poseidon2::hash([current, 0], 2);
     }
     current
+}
+
+fn root_with(leaf_type: Field, value: [u8; 32]) -> Field {
+    root_with_value(leaf_type, poseidon2_hash_packed(value, 32))
+}
+
+global APP_ID_HASH: Field = 1234;
+
+fn root_with_signer(leaf_type: Field) -> Field {
+    root_with_value(
+        leaf_type,
+        get_app_signer_value(APP_ID_HASH, REAL_APP_SIGNING_DIGEST),
+    )
 }
 
 #[test]
@@ -283,9 +296,10 @@ fn test_hardware_device_state_rejects_boot_key_listed_under_another_type() {
 #[test]
 fn test_app_signer_accepted_for_its_environment() {
     verify_app_signer(
+        APP_ID_HASH,
         REAL_APP_SIGNING_DIGEST,
         APP_ATTEST_ENV_DEVELOPMENT,
-        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        root_with_signer(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT),
         0,
         [0; ANDROID_REVOCATION_TREE_DEPTH],
     );
@@ -294,9 +308,10 @@ fn test_app_signer_accepted_for_its_environment() {
 #[test(should_fail_with = "App signing certificate is not accepted for this environment")]
 fn test_development_app_signer_rejected_for_production() {
     verify_app_signer(
+        APP_ID_HASH,
         REAL_APP_SIGNING_DIGEST,
         APP_ATTEST_ENV_PRODUCTION,
-        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        root_with_signer(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT),
         0,
         [0; ANDROID_REVOCATION_TREE_DEPTH],
     );
@@ -305,9 +320,22 @@ fn test_development_app_signer_rejected_for_production() {
 #[test(should_fail_with = "App signing certificate is not accepted for this environment")]
 fn test_unknown_app_signer_rejected() {
     verify_app_signer(
+        APP_ID_HASH,
         [7; 32],
         APP_ATTEST_ENV_DEVELOPMENT,
-        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        root_with_signer(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT),
+        0,
+        [0; ANDROID_REVOCATION_TREE_DEPTH],
+    );
+}
+
+#[test(should_fail_with = "App signing certificate is not accepted for this environment")]
+fn test_app_signer_rejected_for_another_package() {
+    verify_app_signer(
+        APP_ID_HASH + 1,
+        REAL_APP_SIGNING_DIGEST,
+        APP_ATTEST_ENV_DEVELOPMENT,
+        root_with_signer(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT),
         0,
         [0; ANDROID_REVOCATION_TREE_DEPTH],
     );
@@ -316,9 +344,10 @@ fn test_unknown_app_signer_rejected() {
 #[test(should_fail_with = "Unknown environment")]
 fn test_app_signer_rejects_unknown_environment() {
     verify_app_signer(
+        APP_ID_HASH,
         REAL_APP_SIGNING_DIGEST,
         2,
-        root_with(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT, REAL_APP_SIGNING_DIGEST),
+        root_with_signer(ANDROID_LEAF_APP_SIGNER_DEVELOPMENT),
         0,
         [0; ANDROID_REVOCATION_TREE_DEPTH],
     );

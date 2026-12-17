@@ -259,6 +259,19 @@ const androidTreeLeaf = async ({ type, value }: AndroidTreeEntry) =>
     typeof value === "bigint" ? value : await packLeBytesAndHashPoseidon2(value),
   ])
 
+/** An app signer entry: the certificate is listed together with the package it signs */
+export const androidSignerEntry = async (
+  type: bigint,
+  appId: string,
+  digest: Uint8Array,
+): Promise<AndroidTreeEntry> => ({
+  type,
+  value: await poseidon2HashAsync([
+    await packLeBytesAndHashPoseidon2(enc(appId)),
+    await packLeBytesAndHashPoseidon2(digest),
+  ]),
+})
+
 /** A certificate's serial number as the circuits read it: the INTEGER's bytes as one integer */
 export function getTbsSerialNumber(tbs: ArrayLike<number>): bigint {
   const header = (offset: number) => {
@@ -629,7 +642,11 @@ export async function buildAndroidAttestedIdInputs(
   const clientDataHash = await getClientDataHash(clientData)
   const clientDataSig = credential.sign(sha256(clientDataHash))
   const environment = opts.environment ?? 1
-  const signer = { type: ANDROID_LEAF_APP_SIGNER_PRODUCTION, value: ANDROID_SIGNING_DIGEST }
+  const signer = await androidSignerEntry(
+    ANDROID_LEAF_APP_SIGNER_PRODUCTION,
+    appId,
+    ANDROID_SIGNING_DIGEST,
+  )
   const tree = await getAndroidTree([
     signer,
     ...(opts.acceptedBootKeys ?? []).map((value) => ({
@@ -647,13 +664,13 @@ export async function buildAndroidAttestedIdInputs(
     inputs: {
       ...(await tree.inputs({
         intermediateTbs: [intermediateTbs],
-        signer: {
-          type:
-            environment === 1
-              ? ANDROID_LEAF_APP_SIGNER_PRODUCTION
-              : ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
-          value: ANDROID_SIGNING_DIGEST,
-        },
+        signer: await androidSignerEntry(
+          environment === 1
+            ? ANDROID_LEAF_APP_SIGNER_PRODUCTION
+            : ANDROID_LEAF_APP_SIGNER_DEVELOPMENT,
+          appId,
+          ANDROID_SIGNING_DIGEST,
+        ),
         bootKey: ANDROID_BOOT_KEY,
       })),
       current_date: opts.currentDate,
