@@ -49,9 +49,18 @@ import {
   packLeBytesAndHashPoseidon2,
   OPRF_ZERO_PROOF,
   SaltedValue,
+  buildMerkleTreeFromRevocations,
+  getRevocationLeafHash,
 } from "@zkpassport/utils"
-import type { IntegrityToDisclosureSalts, PackagedCertificatesFile, Query } from "@zkpassport/utils"
+import type {
+  CountryCode,
+  IntegrityToDisclosureSalts,
+  IntermediateCertificateRevocation,
+  PackagedCertificatesFile,
+  Query,
+} from "@zkpassport/utils"
 import { beforeAll, afterAll, describe, expect, test } from "@jest/globals"
+import type { InputMap } from "@noir-lang/noir_js"
 import * as path from "path"
 import { TestHelper, convertPemToPackagedCertificateV1 } from "../test-helper"
 import {
@@ -95,7 +104,6 @@ import {
 } from "./attested-id"
 import { sha256, sha384 } from "@noble/hashes/sha2.js"
 import { AlgorithmIdentifier } from "@peculiar/asn1-x509"
-import type { Alpha3Code } from "i18n-iso-countries"
 import { id_ecdsaWithSHA512, id_ecdsaWithSHA256, id_ecdsaWithSHA384, id_ecdsaWithSHA224, id_ecdsaWithSHA1 } from "@peculiar/asn1-ecc"
 import { id_sha1WithRSAEncryption, id_sha224WithRSAEncryption, id_sha256WithRSAEncryption, id_sha384WithRSAEncryption } from "@peculiar/asn1-rsa"
 
@@ -208,7 +216,52 @@ function describeDscTest(
       state.dscCommitment = getCommitmentFromDSCProof(proof)
       await circuit.destroy()
     }, timeout)
+
+    test(`${testLabel} accepts a DSC that is not on the revocation list`, async () => {
+      const dsc = getDscRevocation(state)
+      const others = [1n, 2n, 3n].map((offset) => ({
+        ...dsc,
+        serial: `0x${(BigInt(dsc.serial) + offset).toString(16)}`,
+      }))
+      state.helper.setCertificates(await withRevocations(state.packagedCerts, others))
+      const inputs = await state.helper.generateCircuitInputs("dsc")
+      state.helper.setCertificates(state.packagedCerts)
+
+      const witness = await Circuit.from(circuitName).solve(inputs)
+      expect(witness).toBeDefined()
+    }, timeout)
+
+    test(`${testLabel} refuses a DSC on the revocation list`, async () => {
+      const inputs = await state.helper.generateCircuitInputs("dsc")
+      const dsc = getDscRevocation(state)
+      const revokedCerts = await withRevocations(state.packagedCerts, [dsc])
+      const { left, right } = inputs.revocation_proof as Record<"left" | "right", InputMap>
+      const dscLeaf = await getRevocationLeafHash(dsc)
+
+      const forged = Circuit.from(circuitName).solve({
+        ...inputs,
+        certificate_registry_root: revokedCerts.root,
+        revocation_tree_root: (await buildMerkleTreeFromRevocations([dsc])).root,
+        revocation_proof: { left, right: { ...right, leaf: `0x${dscLeaf.toString(16)}` } },
+      })
+      await expect(forged).rejects.toThrow("The leaf is not below the right one")
+    }, timeout)
   })
+}
+
+function getDscRevocation({ helper, packagedCerts }: TestState) {
+  return {
+    fingerprint: packagedCerts.certificates.at(-1)!.fingerprint!,
+    serial: helper.passport.sod.certificate.tbs.serialNumber.toHex(),
+  }
+}
+
+async function withRevocations(
+  packagedCerts: PackagedCertificatesFile,
+  revocations: IntermediateCertificateRevocation[],
+): Promise<PackagedCertificatesFile> {
+  const file = { ...packagedCerts, revocations }
+  return { ...file, root: await calculatePackagedCertificatesRoot(file) }
 }
 
 function describeIdTest(
@@ -391,7 +444,7 @@ function describeDiscloseTests(
 // ─── Inclusion / Exclusion check helpers ────────────────────────────────────────
 
 function describeInclusionCheckTests(
-  state: TestState, countries: Alpha3Code[], useCli = true,
+  state: TestState, countries: CountryCode[], useCli = true,
 ) {
   describe("inclusion-check", () => {
     test("nationality", async () => {
@@ -452,8 +505,8 @@ function describeInclusionCheckTests(
 
 function describeExclusionCheckTests(
   state: TestState,
-  exclusionCountries: Alpha3Code[],
-  sortedExclusionCountries: Alpha3Code[],
+  exclusionCountries: CountryCode[],
+  sortedExclusionCountries: CountryCode[],
   useCli = true,
 ) {
   describe("exclusion-check", () => {
@@ -561,10 +614,10 @@ interface SuiteConfig {
   discloseAll?: DiscloseAllExpected
   discloseSome: DiscloseSomeConfig
   discloseUseCli?: boolean
-  inclusionCountries?: Alpha3Code[]
+  inclusionCountries?: CountryCode[]
   inclusionUseCli?: boolean
-  exclusionCountries?: Alpha3Code[]
-  sortedExclusionCountries?: Alpha3Code[]
+  exclusionCountries?: CountryCode[]
+  sortedExclusionCountries?: CountryCode[]
   exclusionUseCli?: boolean
 }
 

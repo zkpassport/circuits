@@ -2,7 +2,7 @@ import * as fs from "fs"
 import * as path from "path"
 import { exec, execSync } from "child_process"
 import { compileCircuit } from "../utils"
-import { CERTIFICATE_MERKLE_TREE_HEIGHT } from "@zkpassport/utils"
+import { CERTIFICATE_MERKLE_TREE_HEIGHT, REVOCATION_MERKLE_TREE_HEIGHT } from "@zkpassport/utils"
 import { sign } from "crypto"
 
 // Function to ensure directory exists
@@ -208,7 +208,7 @@ const DSC_ECDSA_TEMPLATE = (
 use commitment::commit_to_dsc;
 use sig_check_common::${hash_algorithm}_and_check_data_to_sign;
 use sig_check_ecdsa::verify_${curve_family}_${curve_name};
-use utils::{split_array, types::Alpha3CountryCode};
+use utils::{ordered_mt::OrderedMerkleTreeProof, split_array, types::Alpha3CountryCode};
 
 ${unconstrained ? "unconstrained " : ""}fn main(
     certificate_registry_root: pub Field,
@@ -224,6 +224,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     csc_expiry: u32,
     csc_fingerprint: Field,
     revocation_tree_root: Field,
+    revocation_proof: OrderedMerkleTreeProof<${REVOCATION_MERKLE_TREE_HEIGHT}>,
     masterlist_tree_root: Field,
     dsc_signature: [u8; ${Math.ceil(bit_size / 8) * 2}],
     tbs_certificate: [u8; ${tbs_max_len}],
@@ -249,6 +250,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         csc_expiry,
         csc_fingerprint,
         revocation_tree_root,
+        revocation_proof,
         masterlist_tree_root,
     );
     comm_out
@@ -264,7 +266,7 @@ const DSC_RSA_TEMPLATE = (
 ) => `// This is an auto-generated file, to change the code please edit: src/ts/scripts/circuit-builder.ts
 use commitment::commit_to_dsc;
 use sig_check_rsa::verify_signature;
-use utils::types::Alpha3CountryCode;
+use utils::{ordered_mt::OrderedMerkleTreeProof, types::Alpha3CountryCode};
 
 ${unconstrained ? "unconstrained " : ""}fn main(
     certificate_registry_root: pub Field,
@@ -278,6 +280,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
     csc_expiry: u32,
     csc_fingerprint: Field,
     revocation_tree_root: Field,
+    revocation_proof: OrderedMerkleTreeProof<${REVOCATION_MERKLE_TREE_HEIGHT}>,
     masterlist_tree_root: Field,
     tbs_certificate: [u8; ${tbs_max_len}],
     csc_pubkey: [u8; ${Math.ceil(bit_size / 8)}],
@@ -315,6 +318,7 @@ ${unconstrained ? "unconstrained " : ""}fn main(
         csc_expiry,
         csc_fingerprint,
         revocation_tree_root,
+        revocation_proof,
         masterlist_tree_root,
     );
     comm_out

@@ -1,7 +1,7 @@
 // This is an auto-generated file, to change the code please edit: src/ts/scripts/circuit-builder.ts
 use commitment::commit_to_dsc;
 use sig_check_rsa::verify_signature;
-use utils::types::Alpha3CountryCode;
+use utils::{ordered_mt::OrderedMerkleTreeProof, types::Alpha3CountryCode};
 
 fn main(
     certificate_registry_root: pub Field,
@@ -15,6 +15,7 @@ fn main(
     csc_expiry: u32,
     csc_fingerprint: Field,
     revocation_tree_root: Field,
+    revocation_proof: OrderedMerkleTreeProof<14>,
     masterlist_tree_root: Field,
     tbs_certificate: [u8; 1000],
     csc_pubkey: [u8; 384],
@@ -52,6 +53,7 @@ fn main(
         csc_expiry,
         csc_fingerprint,
         revocation_tree_root,
+        revocation_proof,
         masterlist_tree_root,
     );
     comm_out
