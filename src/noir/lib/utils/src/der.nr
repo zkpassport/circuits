@@ -33,6 +33,13 @@ pub fn expect<let N: u32>(data: [u8; N], offset: u32, tag: u8) -> (u32, u32) {
     (content_len, offset + 1 + consumed)
 }
 
+/// Advance from a TLV's tag octet (at `pos`) past the whole element (skip it entirely).
+/// Assumes a single-byte tag.
+pub fn skip_element<let N: u32>(data: [u8; N], pos: u32) -> u32 {
+    let (len, consumed) = read_length(data, pos + 1);
+    pos + 1 + consumed + len
+}
+
 /// Reads a DigestInfo: SEQUENCE { AlgorithmIdentifier, OCTET STRING }. Returns the digest padded
 /// to 64 bytes, its length (SHA-1 to SHA-512) and the offset after the DigestInfo.
 pub fn read_digest_info<let N: u32>(data: [u8; N], offset: u32) -> ([u8; 64], u32, u32) {
@@ -95,10 +102,30 @@ pub fn read_ber_length<let N: u32>(data: [u8; N], pos: u32) -> (u32, u32) {
     (content_len, consumed)
 }
 
+/// Reads the serial number of a certificate from its TBS, as an integer. Serials are at most
+/// 20 octets (RFC 5280), plus a leading zero when the top bit is set, so they fit in a Field.
+pub fn get_tbs_serial_number<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> Field {
+    let mut p = expect(tbs, 0, SEQUENCE).1;
+    if tbs[p] == context_tag(0) {
+        p = skip_element(tbs, p);
+    }
+    assert(tbs[p] == INTEGER, "serialNumber INTEGER not found");
+    let len = tbs[p + 1] as u32;
+    assert((len >= 1) & (len <= 21), "serialNumber too long");
+    assert((len < 21) | (tbs[p + 2] == 0), "serialNumber too long");
+    let mut serial: Field = 0;
+    for i in 0..21 {
+        if i < len {
+            serial = serial * 256 + tbs[p + 2 + i] as Field;
+        }
+    }
+    serial
+}
+
 mod tests {
     use super::{
-        context_tag, expect, OBJECT_IDENTIFIER, OCTET_STRING, read_digest_info, read_length,
-        SEQUENCE, SET,
+        context_tag, expect, get_tbs_serial_number, INTEGER, OBJECT_IDENTIFIER, OCTET_STRING,
+        read_digest_info, read_length, SEQUENCE, SET, skip_element,
     };
 
     #[test]
@@ -139,6 +166,37 @@ mod tests {
     fn test_expect_rejects_another_tag() {
         let data: [u8; 2] = [0x31, 0x00];
         let _ = expect(data, 0, SEQUENCE);
+    }
+
+    #[test]
+    fn test_skip_element_returns_the_offset_after_it() {
+        let data: [u8; 5] = [INTEGER, 0x02, 0x01, 0x02, SEQUENCE];
+        assert_eq(skip_element(data, 0), 4);
+    }
+
+    #[test]
+    fn test_get_tbs_serial_number_after_the_version() {
+        let version = [context_tag(0), 0x03, INTEGER, 0x01, 0x02];
+        let tbs = [SEQUENCE, 0x09].concat(version).concat([INTEGER, 0x02, 0x12, 0x34]);
+        assert_eq(get_tbs_serial_number(tbs), 0x1234);
+    }
+
+    #[test]
+    fn test_get_tbs_serial_number_without_a_version() {
+        let tbs: [u8; 6] = [SEQUENCE, 0x04, INTEGER, 0x02, 0x12, 0x34];
+        assert_eq(get_tbs_serial_number(tbs), 0x1234);
+    }
+
+    #[test]
+    fn test_get_tbs_serial_number_of_20_bytes() {
+        let tbs = [SEQUENCE, 0x17, INTEGER, 0x15, 0x00].concat([0xff; 20]);
+        assert_eq(get_tbs_serial_number(tbs), 0xffffffffffffffffffffffffffffffffffffffff);
+    }
+
+    #[test(should_fail_with = "serialNumber too long")]
+    fn test_get_tbs_serial_number_rejects_21_bytes() {
+        let tbs = [SEQUENCE, 0x17, INTEGER, 0x15, 0x01].concat([0xff; 20]);
+        let _ = get_tbs_serial_number(tbs);
     }
 
     #[test]
