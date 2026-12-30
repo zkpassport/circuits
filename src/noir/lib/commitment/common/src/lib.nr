@@ -170,6 +170,12 @@ pub fn calculate_certificate_registry_leaf_v1<let N: u32>(leaf: CertificateTreeL
     Poseidon2::hash(hash_inputs, hash_inputs.len())
 }
 
+/// Leaf of the revocation tree for a certificate, by the fingerprint of the CSCA that signed it
+/// and its serial number
+pub fn calculate_revocation_leaf(csc_fingerprint: Field, serial_number: Field) -> Field {
+    Poseidon2::hash([csc_fingerprint, Poseidon2::hash([serial_number], 1)], 2)
+}
+
 // Compute the certificate tree merkle root (version 1) from a leaf and its hash path
 pub fn compute_certificate_tree_root_using_hash_path_v1<let N: u32, let HASH_PATH_SIZE: u32>(
     leaf: CertificateTreeLeaf<N>,

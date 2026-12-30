@@ -1,9 +1,9 @@
 use super::{
     calculate_attestation_registry_leaf, calculate_certificate_registry_leaf_v0,
     calculate_certificate_registry_leaf_v1, calculate_certificate_root_using_hash_path_v0,
-    calculate_certificate_root_v1, calculate_scoped_nullifier, CertificateTreeLeaf,
-    compute_certificate_tree_root_using_hash_path_v1, compute_merkle_root, has_value_in_tags,
-    hash_salt_dg1_dg2_hash_private_nullifier,
+    calculate_certificate_root_v1, calculate_revocation_leaf, calculate_scoped_nullifier,
+    CertificateTreeLeaf, compute_certificate_tree_root_using_hash_path_v1, compute_merkle_root,
+    has_value_in_tags, hash_salt_dg1_dg2_hash_private_nullifier,
 };
 use poseidon::poseidon2::Poseidon2;
 use utils::types::SaltedValue;
@@ -137,6 +137,17 @@ pub fn test_calculate_certificate_registry_leaf_v1() {
     // Should match the result of getCertificateLeafHash() with version=1 for `rsaCert`,
     // i.e. the decimal value 18821076869038301219571401322686721036085203437552110369443322053623613446966.
     assert(leaf_hash == 0x299c5a1cda1b1d1af3b88e02e8e9e4aaccc7e4a91a36c40d581f8eb5b6c75b36);
+}
+
+// The certificate that tests/registry.test.ts in zkpassport-utils places before the first leaf
+#[test]
+fn test_calculate_revocation_leaf() {
+    let csc_fingerprint = 0x111a08ff123a169cf2a0830649262c875eaa9544d707a9bd0ba2a92e9dfe1eba;
+    // Should match the result of getRevocationLeafHash()
+    assert(
+        calculate_revocation_leaf(csc_fingerprint, 0x10)
+            == 0x02801ec5f6a8fa249b152de3bbeff03f579d2788d727ed3ff3a23f8e6ccd0799,
+    );
 }
 
 #[test]

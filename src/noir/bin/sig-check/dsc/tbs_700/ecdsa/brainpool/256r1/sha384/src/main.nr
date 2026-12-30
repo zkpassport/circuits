@@ -2,7 +2,7 @@
 use commitment::commit_to_dsc;
 use sig_check_common::sha384_and_check_data_to_sign;
 use sig_check_ecdsa::verify_brainpool_256r1;
-use utils::{split_array, types::Alpha3CountryCode};
+use utils::{ordered_mt::OrderedMerkleTreeProof, split_array, types::Alpha3CountryCode};
 
 fn main(
     certificate_registry_root: pub Field,
@@ -18,6 +18,7 @@ fn main(
     csc_expiry: u32,
     csc_fingerprint: Field,
     revocation_tree_root: Field,
+    revocation_proof: OrderedMerkleTreeProof<14>,
     masterlist_tree_root: Field,
     dsc_signature: [u8; 64],
     tbs_certificate: [u8; 700],
@@ -45,6 +46,7 @@ fn main(
         csc_expiry,
         csc_fingerprint,
         revocation_tree_root,
+        revocation_proof,
         masterlist_tree_root,
     );
     comm_out

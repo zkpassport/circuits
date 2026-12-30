@@ -1,21 +1,27 @@
 use common::{
-    calculate_certificate_root_v1, CertificateTreeLeaf,
+    calculate_certificate_root_v1, calculate_revocation_leaf, CertificateTreeLeaf,
     compute_certificate_tree_root_using_hash_path_v1, CSC_CERT_TYPE, hash_salt_country_tbs,
 };
+use utils::der::get_tbs_serial_number;
+use utils::ordered_mt::{ordered_mt_padded_non_membership, OrderedMerkleTreeProof};
 use utils::types::Alpha3CountryCode;
 
 /*
 # Sub-circuit A: CSC to DSC
-# Verifies the CSCA signed the DSC, and the CSCA certificate is in the Certificate Registry
-# under the published v1 certificate_registry_root.
+# Verifies the CSCA signed the DSC, the CSCA certificate is in the Certificate Registry
+# under the published v1 certificate_registry_root, and the DSC is not in its revocation tree.
 #
 #   state_root                = Poseidon2(certificate_tree_root, revocation_tree_root, masterlist_tree_root)
 #   certificate_registry_root = Poseidon2(packed(schema_version[u16 BE] || timestamp[u32 BE]), state_root)
 #
-# The revocation and masterlist tree roots are bound to the published `certificate_registry_root`
-# via the hash above, but their contents are not verified by this sub-circuit at the moment.
+# The revocation tree lists a DSC under the fingerprint of the CSCA certificate that signed it. The
+# prover picks that certificate among those in the certificate tree with the CSCA's public key, so a
+# revoked DSC must be listed under each of them.
+#
+# The masterlist tree root is bound to the published `certificate_registry_root` via the hash
+# above, but its contents are not verified by this sub-circuit at the moment.
 */
-pub fn commit_to_dsc<let CSC_KEY_SIZE: u32, let HASH_PATH_SIZE: u32, let TBS_CERT_SIZE: u32>(
+pub fn commit_to_dsc<let CSC_KEY_SIZE: u32, let HASH_PATH_SIZE: u32, let REVOCATION_TREE_DEPTH: u32, let TBS_CERT_SIZE: u32>(
     certificate_registry_root: Field,
     schema_version: u16,
     timestamp: u32,
@@ -29,6 +35,7 @@ pub fn commit_to_dsc<let CSC_KEY_SIZE: u32, let HASH_PATH_SIZE: u32, let TBS_CER
     csc_expiry: u32,
     csc_fingerprint: Field,
     revocation_tree_root: Field,
+    revocation_proof: OrderedMerkleTreeProof<REVOCATION_TREE_DEPTH>,
     masterlist_tree_root: Field,
 ) -> Field {
     // Verify the CSCA exists in the certificate tree and recover the cert tree root.
@@ -44,6 +51,12 @@ pub fn commit_to_dsc<let CSC_KEY_SIZE: u32, let HASH_PATH_SIZE: u32, let TBS_CER
         leaf,
         certificate_tree_index,
         certificate_tree_hash_path,
+    );
+    // Verify the DSC is not revoked.
+    ordered_mt_padded_non_membership(
+        revocation_tree_root,
+        calculate_revocation_leaf(csc_fingerprint, get_tbs_serial_number(tbs_certificate)),
+        revocation_proof,
     );
     // Reconstruct the published v1 certificate registry root and assert it matches the public input.
     let computed_root = calculate_certificate_root_v1(
