@@ -232,21 +232,28 @@ function describeDscTest(
     }, timeout)
 
     test(`${testLabel} refuses a DSC on the revocation list`, async () => {
-      const inputs = await state.helper.generateCircuitInputs("dsc")
-      const dsc = getDscRevocation(state)
-      const revokedCerts = await withRevocations(state.packagedCerts, [dsc])
-      const { left, right } = inputs.revocation_proof as Record<"left" | "right", InputMap>
-      const dscLeaf = await getRevocationLeafHash(dsc)
+      const inputs = await forgeRevokedDscInputs(state)
 
-      const forged = Circuit.from(circuitName).solve({
-        ...inputs,
-        certificate_registry_root: revokedCerts.root,
-        revocation_tree_root: (await buildMerkleTreeFromRevocations([dsc])).root,
-        revocation_proof: { left, right: { ...right, leaf: `0x${dscLeaf.toString(16)}` } },
-      })
-      await expect(forged).rejects.toThrow("The leaf is not below the right one")
+      const solving = Circuit.from(circuitName).solve(inputs)
+      await expect(solving).rejects.toThrow("The leaf is not below the right one")
     }, timeout)
   })
+}
+
+/** Inputs for a revoked DSC, which utils refuses to build: they give the DSC's own place as the right one */
+async function forgeRevokedDscInputs(state: TestState): Promise<InputMap> {
+  const inputs = await state.helper.generateCircuitInputs("dsc")
+  const dsc = getDscRevocation(state)
+  const revokedCerts = await withRevocations(state.packagedCerts, [dsc])
+  const { left, right } = inputs.revocation_proof as Record<"left" | "right", InputMap>
+  const dscLeaf = await getRevocationLeafHash(dsc)
+
+  return {
+    ...inputs,
+    certificate_registry_root: revokedCerts.root,
+    revocation_tree_root: (await buildMerkleTreeFromRevocations([dsc])).root,
+    revocation_proof: { left, right: { ...right, leaf: `0x${dscLeaf.toString(16)}` } },
+  }
 }
 
 function getDscRevocation({ helper, packagedCerts }: TestState) {
