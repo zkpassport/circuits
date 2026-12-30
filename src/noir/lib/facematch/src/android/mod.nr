@@ -7,7 +7,8 @@ use utils::{
     check_zero_padding, find_subarray_index, find_subarray_index_strict, get_array_slice,
     poseidon2_hash_packed, unsafe_get_asn1_element_length,
 };
-use utils::der::{self, read_length};
+use utils::der::{self, read_length, skip_element};
+pub use utils::der::get_tbs_serial_number;
 
 pub mod constants;
 pub mod hardware;
@@ -23,13 +24,6 @@ pub mod tests;
 fn enter_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
     let (_, consumed) = read_length(tbs, pos + 1);
     pos + 1 + consumed
-}
-
-/// Advance from a TLV's tag octet (at `pos`) past the whole element (skip it entirely).
-/// Assumes a single-byte tag.
-fn skip_element<let N: u32>(tbs: [u8; N], pos: u32) -> u32 {
-    let (len, consumed) = read_length(tbs, pos + 1);
-    pos + 1 + consumed + len
 }
 
 /// Number of identifier (tag) octets at `pos`: 1 for the low-tag form, or 1 + the
@@ -294,26 +288,6 @@ pub fn get_key_description<let TBS_MAX_LEN: u32, let APP_ID_MAX_LEN: u32>(
         app_id_length,
         app_signing_digest,
     }
-}
-
-/// Reads the serial number of a certificate from its TBS, as an integer. Serials are at most
-/// 20 octets (RFC 5280), plus a leading zero when the top bit is set, so they fit in a Field.
-pub fn get_tbs_serial_number<let TBS_MAX_LEN: u32>(tbs: [u8; TBS_MAX_LEN]) -> Field {
-    let mut p = der::expect(tbs, 0, der::SEQUENCE).1;
-    if tbs[p] == der::context_tag(0) {
-        p = skip_element(tbs, p);
-    }
-    assert(tbs[p] == der::INTEGER, "serialNumber INTEGER not found");
-    let len = tbs[p + 1] as u32;
-    assert((len >= 1) & (len <= 21), "serialNumber too long");
-    assert((len < 21) | (tbs[p + 2] == 0), "serialNumber too long");
-    let mut serial: Field = 0;
-    for i in 0..21 {
-        if i < len {
-            serial = serial * 256 + tbs[p + 2 + i] as Field;
-        }
-    }
-    serial
 }
 
 // NOTE: unlike the hardened `get_app_id_from_credential_tbs`, this still uses non-strict
